@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local caches (converted weights, induction scores, data)
+.cache/
+
+# Training artifacts that live on Modal volumes
+*.pt
+*.bin
+
+# Frontend
+web/node_modules/
+web/.next/
+web/out/
+web/next-env.d.ts
+
+# Secrets
+.env
+.env.*
+
+# OS
+.DS_Store

@@ -1,0 +1,29 @@
+[project]
+name = "watch-it-think"
+version = "0.1.0"
+description = "Two GPT-2 (124M) models trained from scratch, learned vs rotary positions, and a web app that shows what happens inside them."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+  "torch",
+  "numpy",
+  "tiktoken",
+  "safetensors",
+  "huggingface_hub",
+  "pyyaml",
+  "fastapi",
+  "uvicorn",
+  "pyarrow",
+  "matplotlib",
+  "modal",
+]
+
+[project.optional-dependencies]
+test = ["pytest", "httpx", "transformers"]
+demo = ["playwright"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"

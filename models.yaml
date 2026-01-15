@@ -1,0 +1,11 @@
+# Models the app tries to load at startup. Any model whose weights don't resolve
+# (for example, before training has finished) is skipped with a log line.
+- id: openai-gpt2
+  label: "GPT-2 · OpenAI weights"
+  source: openai
+- id: gpt2-rope
+  label: "My GPT-2 · RoPE"
+  source: hf:${HF_USERNAME}/gpt2-124m-rope
+- id: gpt2-learned
+  label: "My GPT-2 · learned positions"
+  source: hf:${HF_USERNAME}/gpt2-124m-learned

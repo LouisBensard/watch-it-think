@@ -1,0 +1,43 @@
+"""Attention pattern of one head, from the selected position back to every earlier one."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import torch
+
+from interp.hooks import trace
+from interp.text import BOS_TEXT, token_text, with_bos
+from model.gpt import GPT
+
+
+@dataclass(frozen=True)
+class AttendedToken:
+    text: str
+    weight: float
+
+
+@torch.no_grad()
+def attention_pattern(model: GPT, token_ids: list[int]) -> torch.Tensor:
+    """(n_layer, n_head, T+1, T+1) attention probabilities, BOS included at index 0."""
+    ids = torch.tensor([with_bos(token_ids)], device=next(model.parameters()).device)
+    with trace(model, residuals=False, attention=True) as t:
+        model(ids)
+    return torch.stack([t.attention(i)[0] for i in range(model.config.n_layer)]).float()
+
+
+def attention_from(model: GPT, token_ids: list[int], position: int, layer: int, head: int) -> list[AttendedToken]:
+    """Attention from `position` (index into token_ids) to BOS and every token up to it.
+
+    `layer` and `head` are 0-indexed. The first entry is BOS, shown as ⟨bos⟩.
+    """
+    cfg = model.config
+    if not 0 <= position < len(token_ids):
+        raise IndexError(f"position must be 0..{len(token_ids) - 1}, got {position}")
+    if not (0 <= layer < cfg.n_layer and 0 <= head < cfg.n_head):
+        raise IndexError(f"layer must be 0..{cfg.n_layer - 1} and head 0..{cfg.n_head - 1}")
+    # Only the prefix up to `position` matters (causal), so run just that.
+    prefix = token_ids[: position + 1]
+    row = attention_pattern(model, prefix)[layer, head, position + 1, : position + 2]
+    texts = [BOS_TEXT, *(token_text(t) for t in prefix)]
+    return [AttendedToken(text, float(w)) for text, w in zip(texts, row)]

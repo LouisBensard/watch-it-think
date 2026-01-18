@@ -61,9 +61,9 @@ def tiny_config() -> Callable[..., GPTConfig]:
 def tiny_model(tiny_config: Callable[..., GPTConfig]) -> Callable[..., GPT]:
     """Factory for a seeded tiny model."""
 
-    def make(pos_encoding: PosEncoding = "learned", padded: bool = True, seed: int = 0) -> GPT:
+    def make(pos_encoding: PosEncoding = "learned", padded: bool = True, seed: int = 0, block_size: int = 32) -> GPT:
         torch.manual_seed(seed)
-        return GPT(tiny_config(pos_encoding, padded))
+        return GPT(tiny_config(pos_encoding, padded, block_size))
 
     return make
 

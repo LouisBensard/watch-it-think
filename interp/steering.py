@@ -54,6 +54,15 @@ def presets() -> dict[str, list[str]]:
     return json.loads(CONCEPTS_PATH.read_text())
 
 
+def canonical_concept(concept: str) -> str:
+    """The preset's name if `concept` names one (ignoring case and outer spaces), else the stripped text."""
+    key = concept.strip().lower()
+    for name in presets():
+        if name.lower() == key:
+            return name
+    return concept.strip()
+
+
 def concept_sentences(concept: str) -> list[str]:
     """The preset's 24 sentences if `concept` names one, else the 12 templates filled in."""
     key = concept.strip().lower()

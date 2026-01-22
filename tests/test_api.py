@@ -1,0 +1,268 @@
+"""API smoke tests against OpenAI GPT-2."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api.main import SlidingWindowLimiter, create_app
+from interp.text import BOS_TEXT, encode
+from model.registry import LoadedModel, ModelSpec
+
+MODEL = "openai-gpt2"
+PROMPT = "The capital of France is"
+
+
+def _parse_sse(body: str) -> list[tuple[str, dict]]:
+    """[(event, data)] from a text/event-stream body; event defaults to 'message'."""
+    events = []
+    for block in body.strip().split("\n\n"):
+        event, data = "message", None
+        for line in block.splitlines():
+            if line.startswith("event: "):
+                event = line[len("event: ") :]
+            elif line.startswith("data: "):
+                data = json.loads(line[len("data: ") :])
+        events.append((event, data))
+    return events
+
+
+@pytest.fixture(scope="module")
+def results_dir(tmp_path_factory) -> Path:
+    results = tmp_path_factory.mktemp("results")
+    (results / f"{MODEL}.json").write_text(json.dumps({"hellaswag_acc_norm": 0.2955}))
+    (results / "ablation.json").write_text(json.dumps({"variants": {"rope": {"mean": 3.3, "std": 0.01}}}))
+    (results / "train").mkdir()
+    (results / "train" / "main-rope.jsonl").write_text(
+        json.dumps({"kind": "train", "step": 10, "tokens": 5242880, "train_loss": 9.1}) + "\n"
+        + json.dumps({"kind": "val", "step": 250, "tokens": 131072000, "val_loss": 4.2}) + "\n"
+    )
+    return results
+
+
+@pytest.fixture(scope="module")
+def client(openai_model, results_dir, tmp_path_factory):
+    models = {MODEL: LoadedModel(spec=ModelSpec(MODEL, "GPT-2 · OpenAI weights", "openai"), model=openai_model)}
+    app = create_app(models=models, results_dir=results_dir, rate_limit=10_000, cache_dir=tmp_path_factory.mktemp("cache"))
+    with TestClient(app) as c:
+        yield c
+
+
+def _generate(client, **overrides) -> list[tuple[str, dict]]:
+    body = {"model": MODEL, "prompt": PROMPT, "max_new_tokens": 5, "temperature": 0.7, "seed": 3, **overrides}
+    with client.stream("POST", "/api/generate", json=body) as r:
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("text/event-stream")
+        return _parse_sse(r.read().decode())
+
+
+class TestModels:
+    def test_lists_loaded_models(self, client):
+        """GET /api/models returns the loaded models with id and label."""
+        r = client.get("/api/models")
+        assert r.status_code == 200
+        assert r.json() == [{"id": MODEL, "label": "GPT-2 · OpenAI weights"}]
+
+
+class TestGenerate:
+    def test_streams_prompt_then_new_tokens_then_done(self, client):
+        """Prompt tokens (is_prompt) first, then max_new_tokens generated tokens, then a done event."""
+        events = _generate(client)
+        prompt_ids = encode(PROMPT)
+        prompt = [d for e, d in events if e == "message" and d["is_prompt"]]
+        generated = [d for e, d in events if e == "message" and not d["is_prompt"]]
+        assert [d["id"] for d in prompt] == prompt_ids
+        assert len(generated) == 5
+        assert events[-1][0] == "done"
+
+    def test_same_seed_same_stream(self, client):
+        """Generation is reproducible for a fixed seed."""
+        assert _generate(client, seed=9) == _generate(client, seed=9)
+
+    def test_rejects_prompt_over_256_tokens(self, client):
+        """Prompts longer than 256 tokens get a 422."""
+        r = client.post("/api/generate", json={"model": MODEL, "prompt": " hello" * 300})
+        assert r.status_code == 422
+
+    def test_rejects_more_than_40_new_tokens(self, client):
+        """max_new_tokens is capped at 40."""
+        r = client.post("/api/generate", json={"model": MODEL, "prompt": PROMPT, "max_new_tokens": 41})
+        assert r.status_code == 422
+
+
+class TestLens:
+    def test_returns_twelve_layers_and_target(self, client):
+        """POST /api/lens: 12 layers of top-5, a target, and its probability per layer."""
+        ids = encode(PROMPT)
+        r = client.post("/api/lens", json={"model": MODEL, "token_ids": ids, "position": len(ids) - 1})
+        assert r.status_code == 200
+        data = r.json()
+        assert [layer["layer"] for layer in data["layers"]] == list(range(1, 13))
+        assert all(len(layer["top"]) == 5 for layer in data["layers"])
+        assert len(data["target_prob_by_layer"]) == 12
+        assert data["target"] == data["layers"][-1]["top"][0]["token"]
+
+    def test_rejects_position_out_of_range(self, client):
+        """A position past the end is a 422."""
+        r = client.post("/api/lens", json={"model": MODEL, "token_ids": [464, 3139], "position": 2})
+        assert r.status_code == 422
+
+    def test_rejects_token_outside_vocabulary(self, client):
+        """Token ids must be in [0, 50257)."""
+        r = client.post("/api/lens", json={"model": MODEL, "token_ids": [50257], "position": 0})
+        assert r.status_code == 422
+
+
+class TestAttention:
+    def test_returns_bos_and_earlier_tokens(self, client):
+        """POST /api/attention: ⟨bos⟩ plus every token up to the position, weights summing to 1."""
+        ids = encode(PROMPT)
+        r = client.post("/api/attention", json={"model": MODEL, "token_ids": ids, "position": 3, "layer": 5, "head": 1})
+        assert r.status_code == 200
+        tokens = r.json()["tokens"]
+        assert [t["text"] for t in tokens] == [BOS_TEXT, "The", " capital", " of", " France"]
+        assert sum(t["weight"] for t in tokens) == pytest.approx(1.0, abs=1e-4)
+
+    def test_rejects_head_out_of_range(self, client):
+        """Head 12 does not exist."""
+        r = client.post("/api/attention", json={"model": MODEL, "token_ids": [464], "position": 0, "layer": 0, "head": 12})
+        assert r.status_code == 422
+
+
+class TestHeads:
+    def test_returns_scores_grid_and_induction_heads(self, client):
+        """GET /api/heads: a 12×12 score grid and the induction head names."""
+        r = client.get("/api/heads", params={"model": MODEL})
+        assert r.status_code == 200
+        data = r.json()
+        assert len(data["scores"]) == 12 and all(len(row) == 12 for row in data["scores"])
+        assert "5.5" in data["induction"]
+
+
+class TestInductionSequence:
+    def test_returns_repeated_sequence(self, client):
+        """POST /api/induction-sequence: R + R (80 tokens) with the query at the last position."""
+        r = client.post("/api/induction-sequence", json={"model": MODEL, "seed": 4})
+        assert r.status_code == 200
+        data = r.json()
+        assert len(data["token_ids"]) == 80 and data["token_ids"][:40] == data["token_ids"][40:]
+        assert len(data["tokens"]) == 80
+        assert data["query_position"] == 79
+
+
+class TestSteer:
+    def test_strength_zero_matches_baseline(self, client):
+        """POST /api/steer at strength 0 returns identical baseline and steered text."""
+        body = {"model": MODEL, "prompt": "This morning I", "toward": "aviation radio", "away": "cooking",
+                "layer": 6, "strength": 0, "seed": 1}
+        r = client.post("/api/steer", json=body)
+        assert r.status_code == 200
+        data = r.json()
+        assert data["baseline"] == data["steered"] and data["baseline"]
+
+    def test_rejects_strength_out_of_range(self, client):
+        """Strength is limited to −8..+8."""
+        body = {"model": MODEL, "prompt": "Hi", "toward": "cooking", "away": "the ocean", "layer": 6, "strength": 9}
+        assert client.post("/api/steer", json=body).status_code == 422
+
+
+class TestCompare:
+    def test_reads_results_and_fills_live_induction_heads(self, client):
+        """GET /api/compare merges results/<id>.json with live induction scores."""
+        r = client.get("/api/compare")
+        assert r.status_code == 200
+        row = r.json()["models"][0]
+        assert row["id"] == MODEL and row["loaded"] is True
+        assert row["metrics"]["hellaswag_acc_norm"] == 0.2955
+        assert "5.5" in [h["head"] for h in row["metrics"]["induction_heads"]]
+
+    def test_ablation_and_training_curves(self, client):
+        """The ablation summary and validation-loss curves come from results/."""
+        data = client.get("/api/compare").json()
+        assert data["ablation"]["variants"]["rope"]["mean"] == 3.3
+        assert data["training"]["rope"] == [{"step": 250, "tokens": 131072000, "val_loss": 4.2}]
+        assert data["training"]["learned"] == []
+
+
+class TestErrors:
+    def test_unknown_model_is_404(self, client):
+        """A model id that isn't loaded gets a 404."""
+        r = client.post("/api/lens", json={"model": "nope", "token_ids": [464], "position": 0})
+        assert r.status_code == 404
+
+
+class TestRateLimit:
+    def test_limiter_blocks_then_recovers(self):
+        """After `limit` hits in the window the key is blocked; it recovers once the window passes."""
+        now = [0.0]
+        limiter = SlidingWindowLimiter(3, window=60, clock=lambda: now[0])
+        assert [limiter.allow("ip") for _ in range(4)] == [True, True, True, False]
+        assert limiter.allow("other-ip")
+        now[0] = 60.0
+        assert limiter.allow("ip")
+
+    def test_api_returns_429_over_limit(self, openai_model, tmp_path):
+        """The 31st request within a minute from one client gets a 429."""
+        models = {MODEL: LoadedModel(spec=ModelSpec(MODEL, "GPT-2", "openai"), model=openai_model)}
+        app = create_app(models=models, results_dir=tmp_path, cache_dir=tmp_path, limiter_clock=lambda: 0.0)
+        with TestClient(app) as c:
+            codes = [c.get("/api/models").status_code for _ in range(31)]
+        assert codes[:30] == [200] * 30 and codes[30] == 429
+
+
+class TestSteerCache:
+    def test_strength_change_reuses_vector_and_baseline(self, client, monkeypatch):
+        """A second request at a new strength computes no new vector and one generation (the steered text)."""
+        import api.main as main
+
+        calls = {"vector": 0, "generate": 0}
+        real_vector, real_generate = main.steering_vector, main.generate_text
+
+        def counting_vector(*args, **kwargs):
+            calls["vector"] += 1
+            return real_vector(*args, **kwargs)
+
+        def counting_generate(*args, **kwargs):
+            calls["generate"] += 1
+            return real_generate(*args, **kwargs)
+
+        monkeypatch.setattr(main, "steering_vector", counting_vector)
+        monkeypatch.setattr(main, "generate_text", counting_generate)
+        body = {"model": MODEL, "prompt": "Today we", "toward": "the ocean", "away": "outer space", "layer": 5, "seed": 2}
+        a = client.post("/api/steer", json={**body, "strength": 3}).json()
+        assert calls == {"vector": 1, "generate": 1}  # the baseline; steered text is generated inside steer()
+        b = client.post("/api/steer", json={**body, "strength": -3}).json()
+        assert calls == {"vector": 1, "generate": 1}
+        assert a["baseline"] == b["baseline"] and a["steered"] != b["steered"]
+
+    def test_custom_concepts_keep_their_case(self):
+        """Presets are matched case-insensitively; custom concepts are not merged across casings."""
+        from interp.steering import canonical_concept
+
+        assert canonical_concept("  Cooking ") == "cooking"
+        assert canonical_concept("Apple") != canonical_concept("apple")
+
+
+class TestRouting:
+    def test_unknown_api_path_is_json_404(self, client):
+        """Unknown /api paths return a JSON 404, not the static site."""
+        r = client.get("/api/nope")
+        assert r.status_code == 404
+        assert r.headers["content-type"].startswith("application/json")
+
+
+class TestCors:
+    def test_rate_limited_response_has_cors_headers(self, openai_model, tmp_path, monkeypatch):
+        """In cross-origin dev, a 429 still carries Access-Control-Allow-Origin so the UI can read it."""
+        monkeypatch.setenv("WIT_CORS_ORIGINS", "http://localhost:3000")
+        models = {MODEL: LoadedModel(spec=ModelSpec(MODEL, "GPT-2", "openai"), model=openai_model)}
+        app = create_app(models=models, results_dir=tmp_path, cache_dir=tmp_path, rate_limit=1, limiter_clock=lambda: 0.0)
+        with TestClient(app) as c:
+            headers = {"Origin": "http://localhost:3000"}
+            assert c.get("/api/models", headers=headers).status_code == 200
+            r = c.get("/api/models", headers=headers)
+        assert r.status_code == 429
+        assert r.headers["access-control-allow-origin"] == "http://localhost:3000"

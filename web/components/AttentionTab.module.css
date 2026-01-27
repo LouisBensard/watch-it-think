@@ -1,0 +1,191 @@
+.layout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+
+.left {
+  flex: 1 1 440px;
+  gap: 14px;
+}
+
+.right {
+  flex: 1 1 480px;
+  gap: 16px;
+}
+
+.leftHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* In the header row the title takes the free width and the button stays on the right. */
+.leftHead .titles {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.titles h2,
+.titles p {
+  margin: 0;
+}
+
+.toggle {
+  padding: 10px 14px;
+  min-height: 44px;
+  font-size: 13px;
+}
+
+.gridScroll {
+  overflow-x: auto;
+  padding: 4px;
+}
+
+.grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: max-content;
+}
+
+.gridRow {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.corner {
+  width: 28px;
+  flex: none;
+}
+
+.colLabel {
+  width: 26px;
+  flex: none;
+  text-align: center;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.rowLabel {
+  width: 28px;
+  flex: none;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.cell {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-cell);
+}
+
+.inductionCell {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.cell[aria-pressed="true"] {
+  outline: 2px solid #ffffff;
+  outline-offset: 1px;
+}
+
+.cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.legend > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.attnTokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.attnItem {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.attnTok {
+  font-size: 15px;
+  padding: 8px 12px;
+  border-radius: var(--radius-chip);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  white-space: pre;
+}
+
+.dark {
+  color: var(--accent-ink);
+}
+
+.query {
+  border-color: var(--accent);
+  border-style: dashed;
+}
+
+.lead {
+  color: var(--faint);
+}
+
+.attnPct {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.attnPctStrong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.note {
+  padding: 14px 16px;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.note svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.note p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}

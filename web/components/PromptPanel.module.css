@@ -1,0 +1,110 @@
+.panel {
+  gap: 16px;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+.promptLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 999 1 420px;
+  min-width: 0;
+}
+
+.input {
+  height: 48px;
+  padding: 0 14px;
+  border-radius: var(--radius-input);
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  width: 100%;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.limits {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.generate {
+  height: 48px;
+  padding: 0 20px;
+  font-size: 15px;
+}
+
+.output {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.token {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  padding: 6px 10px;
+  min-height: 40px;
+  border-radius: var(--radius-chip);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  white-space: pre;
+}
+
+.token:hover {
+  border-style: dashed;
+  border-color: var(--accent);
+}
+
+.generated {
+  color: var(--accent);
+}
+
+.token[aria-pressed="true"] {
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: var(--accent-ink);
+}
+
+.lead {
+  color: var(--faint);
+}
+
+.token[aria-pressed="true"] .lead {
+  color: var(--accent-lead);
+}
+
+.caret {
+  width: 2px;
+  height: 22px;
+  background: var(--accent);
+  opacity: 0.7;
+  animation: blink 1s steps(2, start) infinite;
+}
+
+@keyframes blink {
+  to {
+    visibility: hidden;
+  }
+}

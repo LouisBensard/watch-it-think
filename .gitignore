@@ -23,3 +23,6 @@ web/next-env.d.ts
 
 # OS
 .DS_Store
+
+# TypeScript build cache
+*.tsbuildinfo

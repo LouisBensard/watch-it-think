@@ -9,6 +9,7 @@ dependencies = [
   "torch",
   "numpy",
   "tiktoken",
+  "tokenizers",
   "safetensors",
   "huggingface_hub",
   "pyyaml",

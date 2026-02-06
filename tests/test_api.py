@@ -9,10 +9,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.main import SlidingWindowLimiter, create_app
-from interp.text import BOS_TEXT, encode
+from model.tokenizer import BOS_TEXT, gpt2_tokenizer
 from model.registry import LoadedModel, ModelSpec
 
 MODEL = "openai-gpt2"
+encode = gpt2_tokenizer().encode
 PROMPT = "The capital of France is"
 
 
@@ -64,7 +65,10 @@ class TestModels:
         """GET /api/models returns the loaded models with id and label."""
         r = client.get("/api/models")
         assert r.status_code == 200
-        assert r.json() == [{"id": MODEL, "label": "GPT-2 · OpenAI weights"}]
+        assert r.json() == [
+            {"id": MODEL, "label": "GPT-2 · OpenAI weights", "n_layer": 12, "n_head": 12,
+             "steer_layers": [4, 5, 6, 7, 8], "steer_default": 6}
+        ]
 
 
 class TestGenerate:
@@ -86,6 +90,14 @@ class TestGenerate:
         """Prompts longer than 256 tokens get a 422."""
         r = client.post("/api/generate", json={"model": MODEL, "prompt": " hello" * 300})
         assert r.status_code == 422
+
+    def test_greedy_first_token_is_the_same_for_any_seed(self, client):
+        """With greedy_first, the first generated token is the model's top-1, whatever the seed."""
+        first = []
+        for seed in (1, 2, 3):
+            events = _generate(client, seed=seed, greedy_first=True, max_new_tokens=2)
+            first.append([d["id"] for e, d in events if e == "message" and not d["is_prompt"]][0])
+        assert len(set(first)) == 1
 
     def test_rejects_more_than_40_new_tokens(self, client):
         """max_new_tokens is capped at 40."""
@@ -205,12 +217,12 @@ class TestRateLimit:
         assert limiter.allow("ip")
 
     def test_api_returns_429_over_limit(self, openai_model, tmp_path):
-        """The 31st request within a minute from one client gets a 429."""
+        """The 121st request within a minute from one client gets a 429."""
         models = {MODEL: LoadedModel(spec=ModelSpec(MODEL, "GPT-2", "openai"), model=openai_model)}
         app = create_app(models=models, results_dir=tmp_path, cache_dir=tmp_path, limiter_clock=lambda: 0.0)
         with TestClient(app) as c:
-            codes = [c.get("/api/models").status_code for _ in range(31)]
-        assert codes[:30] == [200] * 30 and codes[30] == 429
+            codes = [c.get("/api/models").status_code for _ in range(121)]
+        assert codes[:120] == [200] * 120 and codes[120] == 429
 
 
 class TestSteerCache:
@@ -266,3 +278,61 @@ class TestCors:
             r = c.get("/api/models", headers=headers)
         assert r.status_code == 429
         assert r.headers["access-control-allow-origin"] == "http://localhost:3000"
+
+
+class TestCompareFacts:
+    def test_live_fact_recall(self, client):
+        """/api/compare reports how many of the 20 facts the loaded model knows, and its depth."""
+        metrics = client.get("/api/compare").json()["models"][0]["metrics"]
+        assert metrics["facts_total"] == 20 and 0 <= metrics["facts_known"] <= 20
+        assert metrics["n_layer"] == 12
+
+
+class TestLimits:
+    def test_oversized_body_is_413(self, client):
+        """Bodies over 64 KB are rejected before parsing."""
+        r = client.post("/api/lens", content=b"x" * (70 * 1024), headers={"Content-Type": "application/json"})
+        assert r.status_code == 413
+
+    def test_forwarded_for_uses_the_proxy_appended_address(self):
+        """Behind a trusted proxy, the client-controlled (leftmost) X-Forwarded-For entries are ignored."""
+        from starlette.requests import Request
+
+        from api.main import _client_ip
+
+        scope = {"type": "http", "headers": [(b"x-forwarded-for", b"6.6.6.6, 203.0.113.9")], "client": ("10.0.0.1", 1)}
+        assert _client_ip(Request(scope), trust_proxy=True) == "203.0.113.9"
+        assert _client_ip(Request(scope), trust_proxy=False) == "10.0.0.1"
+
+
+@pytest.fixture(scope="module")
+def qwen_client(qwen_small, tmp_path_factory):
+    model, tok = qwen_small
+    spec = ModelSpec("qwen3-0.6b", "Qwen3 · 0.6B", "qwen3:Qwen/Qwen3-0.6B-Base")
+    cache = tmp_path_factory.mktemp("qcache")
+    app = create_app(models={"qwen3-0.6b": LoadedModel(spec, model, tok)}, results_dir=cache, cache_dir=cache)
+    with TestClient(app) as c:
+        yield c, tok
+
+
+class TestQwenModel:
+    def test_models_report_qwen_dimensions(self, qwen_client):
+        """28 layers, 16 heads, steering pills spaced around the middle."""
+        c, _ = qwen_client
+        info = c.get("/api/models").json()[0]
+        assert (info["n_layer"], info["n_head"]) == (28, 16)
+        assert info["steer_layers"] == [10, 12, 14, 16, 18] and info["steer_default"] == 14
+
+    def test_lens_uses_the_qwen_tokenizer(self, qwen_client):
+        """The lens returns 28 layers and the final top-1 " Paris" after "The capital of France is"."""
+        c, tok = qwen_client
+        ids = tok.encode("The capital of France is")
+        data = c.post("/api/lens", json={"model": "qwen3-0.6b", "token_ids": ids, "position": len(ids) - 1}).json()
+        assert len(data["layers"]) == 28
+        assert data["target"] == " Paris"
+
+    def test_rejects_ids_outside_the_qwen_vocabulary(self, qwen_client):
+        """Token ids are checked against the selected model's vocabulary."""
+        c, tok = qwen_client
+        r = c.post("/api/lens", json={"model": "qwen3-0.6b", "token_ids": [tok.vocab_size], "position": 0})
+        assert r.status_code == 422

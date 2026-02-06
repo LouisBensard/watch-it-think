@@ -1,7 +1,18 @@
-# Models the app tries to load at startup. Any model whose weights don't resolve
-# (for example, before training has finished) is skipped with a log line.
+# Models the app tries to load at startup, in switcher order (the first is the default).
+# Any model whose weights don't resolve (for example, before training has finished) is
+# skipped with a log line.
+#
+# Optional fields: dtype (float32 | bfloat16), steer_layers, steer_default, steer_scale.
+- id: qwen3-1.7b
+  label: "Qwen3 · 1.7B"
+  source: qwen3:Qwen/Qwen3-1.7B-Base
+  dtype: bfloat16
+- id: qwen3-0.6b
+  label: "Qwen3 · 0.6B"
+  source: qwen3:Qwen/Qwen3-0.6B-Base
+  dtype: bfloat16
 - id: openai-gpt2
-  label: "GPT-2 · OpenAI weights"
+  label: "GPT-2 · 124M (2019)"
   source: openai
 - id: gpt2-rope
   label: "My GPT-2 · RoPE"

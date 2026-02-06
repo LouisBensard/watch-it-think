@@ -8,8 +8,8 @@ from interp.induction import SEQ_LEN, THRESHOLD, compute_scores, induction_score
 
 
 @pytest.fixture(scope="module")
-def openai_scores(openai_model):
-    return compute_scores(openai_model)
+def openai_scores(openai_model, gpt2_tok):
+    return compute_scores(openai_model, gpt2_tok.bos_id)
 
 
 class TestRepeatedSequence:
@@ -49,20 +49,20 @@ class TestInductionCache:
         import interp.induction as induction
 
         model = tiny_model(padded=False, block_size=128).eval()
-        first = induction_scores(model, "tiny", cache_dir=tmp_path)
-        monkeypatch.setattr(induction, "compute_scores", lambda _m: pytest.fail("recomputed"))
-        assert induction_scores(model, "tiny", cache_dir=tmp_path) == first
+        first = induction_scores(model, "tiny", 50256, cache_dir=tmp_path)
+        monkeypatch.setattr(induction, "compute_scores", lambda _m, _b: pytest.fail("recomputed"))
+        assert induction_scores(model, "tiny", 50256, cache_dir=tmp_path) == first
         assert json.loads((tmp_path / "tiny.json").read_text())["scores"] == first.scores
 
     def test_cache_ignored_for_different_weights(self, tiny_model, tmp_path):
         """A cache written for other weights under the same id is recomputed."""
-        induction_scores(tiny_model(padded=False, seed=0, block_size=128).eval(), "tiny", cache_dir=tmp_path)
+        induction_scores(tiny_model(padded=False, seed=0, block_size=128).eval(), "tiny", 50256, cache_dir=tmp_path)
         other = tiny_model(padded=False, seed=1, block_size=128).eval()
-        assert induction_scores(other, "tiny", cache_dir=tmp_path) == compute_scores(other)
+        assert induction_scores(other, "tiny", 50256, cache_dir=tmp_path) == compute_scores(other, 50256)
 
     def test_corrupt_cache_is_recomputed(self, tiny_model, tmp_path):
         """An unreadable cache file is ignored and replaced."""
         model = tiny_model(padded=False, block_size=128).eval()
         (tmp_path / "tiny.json").write_text("{not json")
-        assert induction_scores(model, "tiny", cache_dir=tmp_path) == compute_scores(model)
+        assert induction_scores(model, "tiny", 50256, cache_dir=tmp_path) == compute_scores(model, 50256)
         assert json.loads((tmp_path / "tiny.json").read_text())["scores"]

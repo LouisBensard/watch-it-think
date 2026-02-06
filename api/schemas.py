@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, field_validator
-
-from model.gpt import GPT2_VOCAB_SIZE
+from pydantic import BaseModel, Field
 
 MAX_PROMPT_TOKENS = 256
 MAX_NEW_TOKENS = 40
@@ -21,15 +19,9 @@ class ModelRequest(BaseModel):
 
 
 class TokenIdsRequest(ModelRequest):
+    # Each id is checked against the chosen model's vocabulary in the endpoint.
     token_ids: list[int] = Field(min_length=1, max_length=MAX_SEQUENCE_TOKENS)
     position: int = Field(ge=0)
-
-    @field_validator("token_ids")
-    @classmethod
-    def _in_vocab(cls, ids: list[int]) -> list[int]:
-        if any(not 0 <= t < GPT2_VOCAB_SIZE for t in ids):
-            raise ValueError(f"token ids must be in [0, {GPT2_VOCAB_SIZE})")
-        return ids
 
 
 class GenerateRequest(ModelRequest):
@@ -37,6 +29,8 @@ class GenerateRequest(ModelRequest):
     max_new_tokens: int = Field(default=MAX_NEW_TOKENS, ge=1, le=MAX_NEW_TOKENS)
     temperature: float = Field(default=0.7, gt=0.0, le=2.0)
     seed: int = Field(default=0, ge=0, le=2**31 - 1)
+    # Make the first new token the model's top-1 guess, so the answer to the prompt is visible.
+    greedy_first: bool = False
 
 
 class LensRequest(TokenIdsRequest):
@@ -64,6 +58,10 @@ class SteerRequest(ModelRequest):
 class ModelInfo(BaseModel):
     id: str
     label: str
+    n_layer: int
+    n_head: int
+    steer_layers: list[int]
+    steer_default: int
 
 
 class TokenProbOut(BaseModel):

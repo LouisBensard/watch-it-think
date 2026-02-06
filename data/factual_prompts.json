@@ -1,0 +1,22 @@
+[
+  {"prompt": "The capital of France is", "answer": " Paris"},
+  {"prompt": "Paris is the capital of", "answer": " France"},
+  {"prompt": "The Statue of Liberty is in New", "answer": " York"},
+  {"prompt": "The largest planet in the solar system is", "answer": " Jupiter"},
+  {"prompt": "Water is made of hydrogen and", "answer": " oxygen"},
+  {"prompt": "Romeo and Juliet was written by William", "answer": " Shakespeare"},
+  {"prompt": "The capital of Japan is", "answer": " Tokyo"},
+  {"prompt": "The opposite of hot is", "answer": " cold"},
+  {"prompt": "Monday, Tuesday, Wednesday,", "answer": " Thursday"},
+  {"prompt": "The first president of the United States was George", "answer": " Washington"},
+  {"prompt": "The Eiffel Tower is in the city of", "answer": " Paris"},
+  {"prompt": "The capital of Italy is", "answer": " Rome"},
+  {"prompt": "The chemical symbol for gold is", "answer": " Au"},
+  {"prompt": "The theory of relativity was developed by Albert", "answer": " Einstein"},
+  {"prompt": "The planet closest to the Sun is", "answer": " Mercury"},
+  {"prompt": "The Great Wall is located in", "answer": " China"},
+  {"prompt": "The capital of Germany is", "answer": " Berlin"},
+  {"prompt": "January, February, March,", "answer": " April"},
+  {"prompt": "The Mona Lisa was painted by Leonardo da", "answer": " Vinci"},
+  {"prompt": "The tallest mountain in the world is Mount", "answer": " Everest"}
+]

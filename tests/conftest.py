@@ -12,6 +12,7 @@ import torch
 from model.checkpoint import load_pretrained
 from model.convert_openai import convert
 from model.gpt import GPT, GPTConfig, PosEncoding
+from model.tokenizer import GPT2Tokenizer, gpt2_tokenizer
 
 TINY_PADDED_VOCAB = 50304
 
@@ -19,6 +20,11 @@ TINY_PADDED_VOCAB = 50304
 @pytest.fixture(scope="session")
 def tokenizer() -> tiktoken.Encoding:
     return tiktoken.get_encoding("gpt2")
+
+
+@pytest.fixture(scope="session")
+def gpt2_tok() -> GPT2Tokenizer:
+    return gpt2_tokenizer()
 
 
 @pytest.fixture(scope="session")
@@ -73,3 +79,11 @@ def token_batch() -> torch.Tensor:
     """A fixed (4, 33) batch of token ids; inputs are [:, :-1], targets [:, 1:]."""
     g = torch.Generator().manual_seed(1234)
     return torch.randint(0, 50257, (4, 33), generator=g)
+
+
+@pytest.fixture(scope="session")
+def qwen_small():
+    """The real Qwen3-0.6B-Base in float32 and its tokenizer (downloaded once by huggingface_hub)."""
+    from model.qwen3_loader import load_qwen3
+
+    return load_qwen3("Qwen/Qwen3-0.6B-Base", dtype=torch.float32)

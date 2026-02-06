@@ -7,7 +7,8 @@ Environment:
   WIT_RESULTS       results directory read by /api/compare (default: repo results/)
   WIT_STATIC_DIR    serve this folder (the Next.js export) at / when set
   WIT_CORS_ORIGINS  comma-separated origins allowed to call the API (dev: http://localhost:3000)
-  WIT_TRUST_PROXY   "1" to rate-limit by the first X-Forwarded-For address
+  WIT_TRUST_PROXY   "1" when behind one trusted proxy: rate-limit by the address that proxy
+                    appended (the last X-Forwarded-For entry; earlier entries are client-controlled)
   WIT_THREADS       torch CPU threads (default: torch's choice)
 """
 
@@ -34,7 +35,6 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from api.schemas import (
-    MAX_NEW_TOKENS,
     MAX_PROMPT_TOKENS,
     AttentionRequest,
     AttentionResponse,
@@ -49,17 +49,19 @@ from api.schemas import (
     SteerResponse,
 )
 from interp.attention import attention_from
+from interp.facts import FactScores, fact_scores
 from interp.induction import InductionScores, induction_scores, repeated_sequence
 from interp.logit_lens import logit_lens
 from interp.steering import canonical_concept, generate_text, steer, steering_vector
-from interp.text import encode, token_text, with_bos
 from model.registry import DEFAULT_REGISTRY, LoadedModel, read_specs, load_models
 
 logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-RATE_LIMIT_PER_MINUTE = 30
+RATE_LIMIT_PER_MINUTE = 120
+MAX_BODY_BYTES = 64 * 1024  # every valid request is a few KB at most
 STEER_CACHE_SIZE = 128
+STEER_NEW_TOKENS = 24  # long enough to read the topic, short enough to stay on it
 T = TypeVar("T")
 
 
@@ -93,6 +95,7 @@ class ModelEntry:
     loaded: LoadedModel
     lock: threading.Lock = field(default_factory=threading.Lock)
     heads: InductionScores | None = None
+    facts: FactScores | None = None
     steer_cache: OrderedDict[tuple, tuple[torch.Tensor, float]] = field(default_factory=OrderedDict)
     baseline_cache: OrderedDict[tuple, list[int]] = field(default_factory=OrderedDict)
 
@@ -100,12 +103,17 @@ class ModelEntry:
     def model(self):
         return self.loaded.model
 
+    @property
+    def tok(self):
+        return self.loaded.tokenizer
+
 
 def _client_ip(request: Request, trust_proxy: bool) -> str:
     if trust_proxy:
         forwarded = request.headers.get("x-forwarded-for")
         if forwarded:
-            return forwarded.split(",")[0].strip()
+            # The trusted proxy appends the address it saw; anything before it came from the client.
+            return forwarded.split(",")[-1].strip()
     return request.client.host if request.client else "unknown"
 
 
@@ -167,13 +175,28 @@ def create_app(
         loaded = models if models is not None else await run_in_threadpool(load_models, registry)
         for model_id, item in loaded.items():
             entry = ModelEntry(loaded=item)
-            entry.heads = await run_in_threadpool(induction_scores, item.model, model_id, cache_dir)
+            try:
+                entry.heads = await run_in_threadpool(induction_scores, item.model, model_id, item.tokenizer.bos_id, cache_dir)
+                entry.facts = await run_in_threadpool(fact_scores, item.model, item.tokenizer, model_id, cache_dir)
+            except Exception:  # noqa: BLE001 - serve the model anyway; /api/heads retries lazily
+                logger.exception(f"precomputing scores for {model_id} failed")
             entries[model_id] = entry
         logger.info(f"serving models: {list(entries)}")
         yield
         entries.clear()
 
     app = FastAPI(title="Watch It Think", lifespan=lifespan)
+
+    @app.middleware("http")
+    async def body_size_middleware(request: Request, call_next):
+        """Reject oversized bodies before they are read and parsed (413)."""
+        if request.method in ("POST", "PUT", "PATCH"):
+            length = request.headers.get("content-length")
+            if length is None and request.headers.get("transfer-encoding"):
+                return JSONResponse({"detail": "Content-Length is required."}, status_code=411)
+            if length is not None and (not length.isdigit() or int(length) > MAX_BODY_BYTES):
+                return JSONResponse({"detail": f"Request body over {MAX_BODY_BYTES} bytes."}, status_code=413)
+        return await call_next(request)
 
     @app.middleware("http")
     async def rate_limit_middleware(request: Request, call_next):
@@ -195,6 +218,11 @@ def create_app(
             allow_headers=["Content-Type"],
         )
 
+    def check_token_ids(entry: ModelEntry, ids: list[int]) -> None:
+        vocab = entry.tok.vocab_size
+        if any(not 0 <= t < vocab for t in ids):
+            raise HTTPException(status_code=422, detail=f"token ids must be in [0, {vocab}) for this model")
+
     def get_entry(model_id: str) -> ModelEntry:
         entry = entries.get(model_id)
         if entry is None:
@@ -211,8 +239,8 @@ def create_app(
         except (IndexError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    def check_prompt(prompt: str) -> list[int]:
-        ids = encode(prompt)
+    def check_prompt(entry: ModelEntry, prompt: str) -> list[int]:
+        ids = entry.tok.encode(prompt)
         if not ids:
             raise HTTPException(status_code=422, detail="prompt is empty")
         if len(ids) > MAX_PROMPT_TOKENS:
@@ -221,12 +249,22 @@ def create_app(
 
     @app.get("/api/models", response_model=list[ModelInfo])
     async def list_models() -> list[ModelInfo]:
-        return [ModelInfo(id=mid, label=e.loaded.spec.label) for mid, e in entries.items()]
+        infos = []
+        for mid, e in entries.items():
+            layers, default = e.loaded.steering_layers()
+            infos.append(
+                ModelInfo(
+                    id=mid, label=e.loaded.spec.label, n_layer=e.loaded.n_layer, n_head=e.loaded.n_head,
+                    steer_layers=layers, steer_default=default,
+                )
+            )
+        return infos
 
     @app.post("/api/generate")
     async def generate(req: GenerateRequest) -> StreamingResponse:
         entry = get_entry(req.model)
-        prompt_ids = check_prompt(req.prompt)
+        prompt_ids = check_prompt(entry, req.prompt)
+        tok = entry.tok
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
         stop = threading.Event()
@@ -236,9 +274,12 @@ def create_app(
                 with entry.lock, torch.inference_mode():
                     model = entry.model
                     device = next(model.parameters()).device
-                    ids = torch.tensor([with_bos(prompt_ids)], device=device)
+                    ids = torch.tensor([tok.with_bos(prompt_ids)], device=device)
                     generator = torch.Generator(device=device).manual_seed(req.seed)
-                    tokens = model.generate(ids, req.max_new_tokens, temperature=req.temperature, generator=generator)
+                    tokens = model.generate(
+                        ids, req.max_new_tokens, temperature=req.temperature, generator=generator,
+                        greedy_first=req.greedy_first,
+                    )
                     for token in tokens:
                         if stop.is_set():
                             break
@@ -250,13 +291,13 @@ def create_app(
 
         async def events() -> AsyncIterator[str]:
             for t in prompt_ids:
-                yield _sse({"id": t, "text": token_text(t), "is_prompt": True})
+                yield _sse({"id": t, "text": tok.token_text(t), "is_prompt": True})
             loop.run_in_executor(None, worker)
             try:
                 while True:
                     kind, value = await queue.get()
                     if kind == "token":
-                        yield _sse({"id": value, "text": token_text(value), "is_prompt": False})
+                        yield _sse({"id": value, "text": tok.token_text(value), "is_prompt": False})
                     elif kind == "done":
                         yield _sse({}, event="done")
                         return
@@ -275,41 +316,46 @@ def create_app(
     @app.post("/api/lens", response_model=LensResponse)
     async def lens(req: LensRequest) -> dict[str, Any]:
         entry = get_entry(req.model)
-        result = await run_locked(entry, logit_lens, entry.model, req.token_ids, req.position)
+        check_token_ids(entry, req.token_ids)
+        result = await run_locked(entry, logit_lens, entry.model, entry.tok, req.token_ids, req.position)
         return asdict(result)
 
     @app.post("/api/attention", response_model=AttentionResponse)
     async def attention(req: AttentionRequest) -> dict[str, Any]:
         entry = get_entry(req.model)
-        tokens = await run_locked(entry, attention_from, entry.model, req.token_ids, req.position, req.layer, req.head)
+        check_token_ids(entry, req.token_ids)
+        tokens = await run_locked(
+            entry, attention_from, entry.model, entry.tok, req.token_ids, req.position, req.layer, req.head
+        )
         return {"tokens": [asdict(t) for t in tokens]}
 
     @app.get("/api/heads", response_model=HeadsResponse)
     async def heads(model: str = Query(min_length=1, max_length=64)) -> dict[str, Any]:
         entry = get_entry(model)
         if entry.heads is None:
-            entry.heads = await run_locked(entry, induction_scores, entry.model, model, cache_dir)
+            entry.heads = await run_locked(entry, induction_scores, entry.model, model, entry.tok.bos_id, cache_dir)
         return asdict(entry.heads)
 
     @app.post("/api/induction-sequence", response_model=InductionSequenceResponse)
     async def induction_sequence(req: InductionSequenceRequest) -> dict[str, Any]:
-        get_entry(req.model)
+        entry = get_entry(req.model)
         ids = repeated_sequence(req.seed)
-        return {"token_ids": ids, "tokens": [token_text(t) for t in ids], "query_position": len(ids) - 1}
+        return {"token_ids": ids, "tokens": [entry.tok.token_text(t) for t in ids], "query_position": len(ids) - 1}
 
     @app.post("/api/steer", response_model=SteerResponse)
     async def steer_endpoint(req: SteerRequest) -> dict[str, Any]:
         entry = get_entry(req.model)
         if req.layer > entry.model.config.n_layer:
             raise HTTPException(status_code=422, detail=f"layer must be 1..{entry.model.config.n_layer}")
-        check_prompt(req.prompt)
+        check_prompt(entry, req.prompt)
+        tok = entry.tok
 
         def run() -> dict[str, Any]:
             # Presets match case-insensitively; custom concepts keep their case (GPT-2 is case-sensitive).
             key = (canonical_concept(req.toward), canonical_concept(req.away), req.layer)
             vector = entry.steer_cache.get(key)
             if vector is None:
-                vector = steering_vector(entry.model, req.toward, req.away, req.layer)
+                vector = steering_vector(entry.model, tok, req.toward, req.away, req.layer)
                 entry.steer_cache[key] = vector
                 if len(entry.steer_cache) > STEER_CACHE_SIZE:
                     entry.steer_cache.popitem(last=False)
@@ -319,15 +365,16 @@ def create_app(
             baseline_key = (req.prompt, req.seed)
             baseline_ids = entry.baseline_cache.get(baseline_key)
             if baseline_ids is None:
-                baseline_ids = generate_text(entry.model, encode(req.prompt), MAX_NEW_TOKENS, req.seed)
+                baseline_ids = generate_text(entry.model, tok, tok.encode(req.prompt), STEER_NEW_TOKENS, req.seed)
                 entry.baseline_cache[baseline_key] = baseline_ids
                 if len(entry.baseline_cache) > STEER_CACHE_SIZE:
                     entry.baseline_cache.popitem(last=False)
             else:
                 entry.baseline_cache.move_to_end(baseline_key)
             result = steer(
-                entry.model, req.prompt, req.toward, req.away, req.layer, req.strength, req.seed,
-                max_new_tokens=MAX_NEW_TOKENS, vector=vector, baseline_ids=baseline_ids,
+                entry.model, tok, req.prompt, req.toward, req.away, req.layer, req.strength, req.seed,
+                max_new_tokens=STEER_NEW_TOKENS, scale=entry.loaded.spec.steer_scale,
+                vector=vector, baseline_ids=baseline_ids,
             )
             return asdict(result)
 
@@ -340,6 +387,16 @@ def create_app(
         for spec in specs:
             metrics = _read_json(results / f"{spec.id}.json")
             entry = entries.get(spec.id)
+            if entry is not None and entry.facts is not None:
+                # Live logit-lens recall on data/factual_prompts.json.
+                metrics = dict(metrics or {})
+                metrics.setdefault("facts_known", entry.facts.known)
+                metrics.setdefault("facts_total", entry.facts.total)
+                metrics.setdefault("paris_layer", entry.facts.mean_first_layer)
+            if entry is not None:
+                metrics = dict(metrics or {})
+                metrics.setdefault("n_layer", entry.loaded.n_layer)
+                metrics.setdefault("params_m", round(sum(p.numel() for p in entry.model.parameters()) / 1e6))
             if entry is not None and entry.heads is not None:
                 # Live scores fill in induction heads before the eval has been run.
                 metrics = dict(metrics or {})

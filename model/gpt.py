@@ -233,25 +233,38 @@ class GPT(nn.Module):
         temperature: float = 0.7,
         top_k: int | None = 50,
         generator: torch.Generator | None = None,
+        greedy_first: bool = False,
     ) -> Iterator[int]:
         """Sample tokens one at a time from a (1, T) prompt; yields each new token id.
 
         No KV cache: every step re-runs the full sequence, so forward hooks (for example
-        steering) see and modify every position on every step.
+        steering) see and modify every position on every step. With `greedy_first`, the
+        first new token is the model's top-1 guess and sampling starts after it.
         """
         if idx.dim() != 2 or idx.size(0) != 1:
             raise ValueError("generate expects a single sequence of shape (1, T)")
         if temperature <= 0:
             raise ValueError("temperature must be > 0")
-        for _ in range(max_new_tokens):
+        for step in range(max_new_tokens):
             context = idx[:, -self.config.block_size :]
             logits, _ = self(context)
-            logits = logits[0, -1, : self.config.vocab_size].float() / temperature
-            if top_k is not None:
-                k = min(top_k, logits.size(-1))
-                kth = torch.topk(logits, k).values[-1]
-                logits = logits.masked_fill(logits < kth, float("-inf"))
-            probs = F.softmax(logits, dim=-1)
-            next_id = torch.multinomial(probs, num_samples=1, generator=generator)
+            logits = logits[0, -1, : self.config.vocab_size].float()
+            if greedy_first and step == 0:
+                next_id = logits.argmax().view(1)
+            else:
+                next_id = sample(logits, temperature, top_k, generator)
             idx = torch.cat((idx, next_id.view(1, 1).to(idx.device)), dim=1)
             yield int(next_id.item())
+
+
+def sample(
+    logits: torch.Tensor, temperature: float, top_k: int | None, generator: torch.Generator | None
+) -> torch.Tensor:
+    """Temperature, then top-k sampling from a 1-D logits vector; returns a 1-element tensor."""
+    logits = logits / temperature
+    if top_k is not None:
+        k = min(top_k, logits.size(-1))
+        kth = torch.topk(logits, k).values[-1]
+        logits = logits.masked_fill(logits < kth, float("-inf"))
+    probs = F.softmax(logits, dim=-1)
+    return torch.multinomial(probs, num_samples=1, generator=generator)

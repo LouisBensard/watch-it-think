@@ -16,10 +16,10 @@ from pathlib import Path
 
 import torch
 
+import torch.nn as nn
+
 from interp.hooks import trace
-from interp.text import BOS_ID
 from model.convert_openai import cache_root
-from model.gpt import GPT
 
 logger = logging.getLogger(__name__)
 
@@ -27,14 +27,15 @@ SEQ_LEN = 40
 N_SEEDS = 8
 TOKEN_LOW, TOKEN_HIGH = 1000, 20000
 THRESHOLD = 0.4
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # 2: BOS comes from the model's tokenizer
 
 
-def fingerprint(model: GPT) -> str:
+def fingerprint(model: nn.Module) -> str:
     """A cheap weights fingerprint, so a re-uploaded model doesn't reuse stale scores."""
-    wte = model.transformer.wte.weight.detach()
-    ln_f = model.transformer.ln_f.weight.detach()
-    return f"{model.num_params()}:{float(wte[:64].double().sum()):.8e}:{float(ln_f.double().sum()):.8e}"
+    params = list(model.parameters())
+    first, last = params[0].detach(), params[-1].detach()
+    n = sum(p.numel() for p in params)
+    return f"{n}:{float(first[:64].double().sum()):.8e}:{float(last.double().sum()):.8e}"
 
 
 @dataclass(frozen=True)
@@ -51,8 +52,8 @@ def repeated_sequence(seed: int) -> list[int]:
 
 
 @torch.no_grad()
-def compute_scores(model: GPT) -> InductionScores:
-    batch = torch.tensor([[BOS_ID, *repeated_sequence(seed)] for seed in range(N_SEEDS)])
+def compute_scores(model: nn.Module, bos_id: int) -> InductionScores:
+    batch = torch.tensor([[bos_id, *repeated_sequence(seed)] for seed in range(N_SEEDS)])
     batch = batch.to(next(model.parameters()).device)
     with trace(model, residuals=False, attention=True) as t:
         model(batch)
@@ -74,7 +75,9 @@ def cache_path(model_id: str, cache_dir: str | os.PathLike | None = None) -> Pat
     return base / f"{model_id}.json"
 
 
-def induction_scores(model: GPT, model_id: str, cache_dir: str | os.PathLike | None = None) -> InductionScores:
+def induction_scores(
+    model: nn.Module, model_id: str, bos_id: int, cache_dir: str | os.PathLike | None = None
+) -> InductionScores:
     """Scores for `model_id`, computed once and cached as JSON."""
     path = cache_path(model_id, cache_dir)
     if path.exists():
@@ -85,7 +88,7 @@ def induction_scores(model: GPT, model_id: str, cache_dir: str | os.PathLike | N
             logger.info(f"ignoring stale induction cache {path}")
         except (OSError, json.JSONDecodeError, KeyError) as exc:
             logger.warning(f"ignoring unreadable induction cache {path}: {exc}")
-    result = compute_scores(model)
+    result = compute_scores(model, bos_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps({"version": CACHE_VERSION, "fingerprint": fingerprint(model), **asdict(result)}))

@@ -28,33 +28,34 @@ class TestConcepts:
 
 
 class TestSteeringVector:
-    def test_direction_is_unit_length(self, openai_model):
-        """The direction is normalised; the mean residual norm is positive."""
-        direction, mean_norm = steering_vector(openai_model, "aviation radio", "cooking", 6)
+    def test_direction_is_unit_length(self, openai_model, gpt2_tok):
+        """The direction is normalised; the toward−away gap is positive."""
+        direction, mean_norm = steering_vector(openai_model, gpt2_tok, "aviation radio", "cooking", 6)
         assert direction.shape == (768,)
         assert float(direction.norm()) == pytest.approx(1.0, abs=1e-5)
         assert mean_norm > 0
 
-    def test_swapping_toward_and_away_flips_direction(self, openai_model):
+    def test_swapping_toward_and_away_flips_direction(self, openai_model, gpt2_tok):
         """direction(a, b) = −direction(b, a)."""
-        d1, _ = steering_vector(openai_model, "the ocean", "outer space", 5)
-        d2, _ = steering_vector(openai_model, "outer space", "the ocean", 5)
+        d1, _ = steering_vector(openai_model, gpt2_tok, "the ocean", "outer space", 5)
+        d2, _ = steering_vector(openai_model, gpt2_tok, "outer space", "the ocean", 5)
         torch.testing.assert_close(d1, -d2)
 
 
 class TestSteer:
-    def test_strength_zero_equals_baseline(self, openai_model):
+    def test_strength_zero_equals_baseline(self, openai_model, gpt2_tok):
         """At strength 0 the steered text is exactly the baseline text."""
-        result = steer(openai_model, "This morning I", "aviation radio", "cooking", 6, 0, seed=11, max_new_tokens=12)
+        result = steer(openai_model, gpt2_tok, "This morning I", "aviation radio", "cooking", 6, 0, seed=11, max_new_tokens=12)
         assert result.steered == result.baseline
         assert len(result.baseline) > 0
 
-    def test_strong_steering_changes_text(self, openai_model):
-        """At strength 8 the steered text differs from the baseline."""
-        result = steer(openai_model, "This morning I", "aviation radio", "cooking", 6, 8, seed=11, max_new_tokens=12)
+    def test_strong_steering_changes_text(self, openai_model, gpt2_tok):
+        """At strength 8 toward cooking the greedy text changes and mentions cooking."""
+        result = steer(openai_model, gpt2_tok, "This morning I", "cooking", "legal contracts", 6, 8, seed=0, max_new_tokens=12)
         assert result.steered != result.baseline
+        assert "butter" in result.steered
 
-    def test_rejects_out_of_range_strength(self, openai_model):
+    def test_rejects_out_of_range_strength(self, openai_model, gpt2_tok):
         """Strength is limited to [-8, 8]."""
         with pytest.raises(ValueError):
-            steer(openai_model, "Hi", "cooking", "the ocean", 6, 9, seed=0, max_new_tokens=1)
+            steer(openai_model, gpt2_tok, "Hi", "cooking", "the ocean", 6, 9, seed=0, max_new_tokens=1)

@@ -80,6 +80,7 @@ interface GenerateBody {
   max_new_tokens: number;
   temperature: number;
   seed: number;
+  greedy_first?: boolean;
 }
 
 /** POST /api/generate and call `onToken` for every server-sent token event until `done`. */

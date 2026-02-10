@@ -39,19 +39,19 @@ def load_qwen3(
         model = Qwen3(cfg)
     tensors: dict[str, torch.Tensor] = {}
     for shard in sorted(path.glob("*.safetensors")):
-        tensors.update(load_file(str(shard)))
+        tensors.update(load_file(str(shard), device=str(device)))
     if not tensors:
         raise FileNotFoundError(f"no .safetensors files in {path}")
-    model = model.to_empty(device=device)
-    missing, unexpected = model.load_state_dict(tensors, strict=False)
+    # Convert once (a no-op for bf16 checkpoints served in bf16) and let the meta-device
+    # model adopt these tensors directly, instead of allocating and copying a second set.
+    tensors = {k: v.to(dtype) for k, v in tensors.items()}
+    missing, unexpected = model.load_state_dict(tensors, strict=False, assign=True)
     allowed_missing = {"lm_head.weight"} if cfg.tie_word_embeddings else set()
     if unexpected or set(missing) - allowed_missing:
         raise KeyError(f"checkpoint mismatch: missing={sorted(set(missing) - allowed_missing)} unexpected={unexpected}")
     if cfg.tie_word_embeddings:
         model.lm_head.weight = model.model.embed_tokens.weight
-    model.to(dtype=dtype)
-    # to_empty() left the non-persistent rotary buffers uninitialised, and .to(dtype) would
-    # round them; rebuild them in float32.
+    # The rotary tables are non-persistent buffers still on the meta device; build them in float32.
     cos, sin = rope_tables(cfg.head_dim, cfg.block_size, cfg.rope_theta)
     model.rope_cos = cos.to(device)
     model.rope_sin = sin.to(device)

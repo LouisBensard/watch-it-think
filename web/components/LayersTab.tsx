@@ -8,21 +8,26 @@ import { ErrorNotice, Skeleton } from "./Feedback";
 import styles from "./LayersTab.module.css";
 import ui from "./ui.module.css";
 
-const N_LAYERS = 12;
 const CHART_HEIGHT = 124;
 
 interface LayersTabProps {
   model: string;
+  nLayer: number;
   tokenIds: number[];
   position: number;
+  /** The next token was sampled: follow the model's own top guess instead of it. */
+  followModel: boolean;
   layer: number;
   onLayerChange: (layer: number) => void;
 }
 
-export default function LayersTab({ model, tokenIds, position, layer, onLayerChange }: Readonly<LayersTabProps>) {
+export default function LayersTab(props: Readonly<LayersTabProps>) {
+  const { model, nLayer: N_LAYERS, tokenIds, position, followModel, layer, onLayerChange } = props;
   // The lens at `position` depends only on the tokens up to the next one (the target),
-  // so later streamed tokens don't trigger a refetch.
-  const ids = tokenIds.slice(0, position + 2);
+  // so later streamed tokens don't trigger a refetch. Without the next token, the API's
+  // target is the last layer's top-1: the model's own answer.
+  const ids = tokenIds.slice(0, followModel ? position + 1 : position + 2);
+  const targetIsAnswer = followModel || position + 1 >= tokenIds.length;
   const key = `lens|${model}|${position}|${ids.join(",")}`;
   const lens = useApi<LensResponse>(key, (signal) => api.lens(model, ids, position, signal));
 
@@ -53,7 +58,7 @@ export default function LayersTab({ model, tokenIds, position, layer, onLayerCha
         {lens.error ? (
           <ErrorNotice error={lens.error} onRetry={lens.retry} />
         ) : lens.data ? (
-          <LensSummary data={lens.data} layer={layer} />
+          <LensSummary data={lens.data} layer={layer} targetIsAnswer={targetIsAnswer} />
         ) : (
           <SummarySkeleton />
         )}
@@ -113,7 +118,11 @@ export default function LayersTab({ model, tokenIds, position, layer, onLayerCha
   );
 }
 
-function LensSummary({ data, layer }: Readonly<{ data: LensResponse; layer: number }>) {
+function LensSummary({
+  data,
+  layer,
+  targetIsAnswer,
+}: Readonly<{ data: LensResponse; layer: number; targetIsAnswer: boolean }>) {
   const row = data.layers[layer - 1];
   const top = row?.top[0];
   if (!top) return null;
@@ -128,13 +137,20 @@ function LensSummary({ data, layer }: Readonly<{ data: LensResponse; layer: numb
         <div className={cx(ui.mono, styles.topTok, isTarget && styles.target)}>“{plain(top.token)}”</div>
         <div className={styles.topNote}>
           {pct(top.prob)} probability ·{" "}
-          {isTarget ? "the final answer has taken over" : "the final answer has not emerged yet"}
+          {targetIsAnswer
+            ? isTarget
+              ? "the final answer has taken over"
+              : "the final answer has not emerged yet"
+            : isTarget
+              ? "it already expects the actual next token"
+              : "the actual next token is not on top yet"}
         </div>
       </div>
       <div className={styles.chartBlock}>
         <div className={styles.chartTitle}>
           <span className={ui.label} id="lens-chart-title">
-            Probability of the final answer “{plain(data.target)}” by layer
+            Probability of {targetIsAnswer ? "the final answer" : "the actual next token"} “{plain(data.target)}” by
+            layer
           </span>
           <span className={cx(ui.mono, styles.scaleNote)}>max {pct(Math.max(...probs))}</span>
         </div>

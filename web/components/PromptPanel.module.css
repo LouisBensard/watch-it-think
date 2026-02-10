@@ -108,3 +108,35 @@
     visibility: hidden;
   }
 }
+
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: -4px;
+}
+
+.example {
+  padding: 4px 10px;
+  min-height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.example:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.example[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.example:disabled {
+  opacity: 0.5;
+}

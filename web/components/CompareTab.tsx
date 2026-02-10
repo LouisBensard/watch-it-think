@@ -9,7 +9,8 @@ import styles from "./CompareTab.module.css";
 import TrainingChart from "./TrainingChart";
 import ui from "./ui.module.css";
 
-const OPENAI_ID = "openai-gpt2";
+// Columns for models I train myself; they read "not trained yet" until their weights exist.
+const isMine = (m: CompareModel) => m.id.startsWith("gpt2-");
 
 interface Row {
   metric: string;
@@ -18,15 +19,33 @@ interface Row {
 
 const ROWS: Row[] = [
   {
-    metric: "Layer where the right answer becomes the top guess (avg. of 20 facts)",
-    value: (m) => (m.metrics?.paris_layer == null ? null : m.metrics.paris_layer.toFixed(1)),
+    metric: "Size",
+    value: (m) => {
+      const { params_m: p, n_layer: n } = m.metrics ?? {};
+      if (p == null || n == null) return null;
+      return `${p >= 1000 ? `${(p / 1000).toFixed(1)}B` : `${p}M`} · ${n} layers`;
+    },
+  },
+  {
+    metric: "Facts known (top guess right, of 20)",
+    value: (m) => (m.metrics?.facts_known == null ? null : `${m.metrics.facts_known} / ${m.metrics.facts_total ?? 20}`),
+  },
+  {
+    metric: "Layer where the right answer first becomes the top guess (avg.)",
+    value: (m) => {
+      const { paris_layer: l, n_layer: n } = m.metrics ?? {};
+      if (l == null) return null;
+      return n ? `${l.toFixed(1)} of ${n} (${Math.round((l / n) * 100)}% deep)` : l.toFixed(1);
+    },
   },
   {
     metric: "Induction heads found",
     value: (m) => {
       const heads = m.metrics?.induction_heads;
       if (!heads) return null;
-      return heads.length ? heads.map((h) => h.head).join(", ") : "none";
+      if (!heads.length) return "none";
+      const names = heads.slice(0, 5).map((h) => h.head).join(", ");
+      return `${heads.length} · ${names}${heads.length > 5 ? ", …" : ""}`;
     },
   },
   {
@@ -49,7 +68,7 @@ const ROWS: Row[] = [
 function Missing({ model }: Readonly<{ model: CompareModel }>) {
   return (
     <span className={styles.missing}>
-      –<span className={styles.missingNote}>{model.id === OPENAI_ID ? "not evaluated yet" : "not trained yet"}</span>
+      –<span className={styles.missingNote}>{isMine(model) && !model.loaded ? "not trained yet" : "not evaluated yet"}</span>
     </span>
   );
 }
@@ -62,11 +81,11 @@ export default function CompareTab() {
       <section className={cx(ui.card, styles.card)} aria-labelledby="compare-title">
         <div className={styles.titles}>
           <h2 className={ui.title} id="compare-title">
-            Same measurements, three models
+            Same measurements, every model
           </h2>
           <p className={ui.label}>
-            Does the way position is encoded change what the model learns inside? My two trained models fill the
-            right-hand columns.
+            What changes inside a model as it gets bigger and newer? The last two columns are GPT-2s I train myself,
+            one with learned positions and one with rotary positions.
           </p>
         </div>
         {compare.error ? (
@@ -79,7 +98,7 @@ export default function CompareTab() {
                   <th scope="col">Measurement</th>
                   {compare.data
                     ? compare.data.models.map((m) => (
-                        <th key={m.id} scope="col" className={cx(m.id !== OPENAI_ID && styles.mine)}>
+                        <th key={m.id} scope="col" className={cx(isMine(m) && styles.mine)}>
                           {m.label}
                         </th>
                       ))
@@ -98,7 +117,7 @@ export default function CompareTab() {
                       ? compare.data.models.map((m) => {
                           const v = row.value(m);
                           return (
-                            <td key={m.id} className={cx(ui.mono, m.id === OPENAI_ID ? styles.base : styles.cell)}>
+                            <td key={m.id} className={cx(ui.mono, styles.cell)}>
                               {v ?? <Missing model={m} />}
                             </td>
                           );

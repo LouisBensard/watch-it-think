@@ -10,7 +10,6 @@ import ui from "./ui.module.css";
 
 export const STEER_PROMPT = "This morning I";
 export const PRESETS = ["aviation radio", "cooking", "sports commentary", "legal contracts", "the ocean", "outer space"];
-const LAYERS = [4, 5, 6, 7, 8];
 const SEED = 0;
 
 export interface SteerSettings {
@@ -22,6 +21,8 @@ export interface SteerSettings {
 
 interface SteeringTabProps {
   model: string;
+  /** Layer pills for this model (1-indexed). */
+  layers: number[];
   settings: SteerSettings;
   onChange: (settings: SteerSettings) => void;
 }
@@ -32,7 +33,7 @@ function strengthLabel(s: SteerSettings): string {
   return "0 · no steering";
 }
 
-export default function SteeringTab({ model, settings, onChange }: Readonly<SteeringTabProps>) {
+export default function SteeringTab({ model, layers, settings, onChange }: Readonly<SteeringTabProps>) {
   // Strength and layer re-run after 300 ms; typed concepts wait a little longer.
   const strength = useDebounced(settings.strength, 300);
   const layer = useDebounced(settings.layer, 300);
@@ -90,7 +91,7 @@ export default function SteeringTab({ model, settings, onChange }: Readonly<Stee
             Inject at layer
           </span>
           <div className={styles.pills}>
-            {LAYERS.map((n) => (
+            {layers.map((n) => (
               <button
                 key={n}
                 type="button"
@@ -123,8 +124,9 @@ export default function SteeringTab({ model, settings, onChange }: Readonly<Stee
           </span>
         </label>
         <div className={cx(ui.mono, styles.formula)}>
-          direction = mean(h | toward) − mean(h | away) at layer {settings.layer}
-          <br />h ← h + (strength / 8) · ‖h‖ · direction, every token
+          d = mean(h | toward) − mean(h | away) at layer {settings.layer}
+          <br />h ← h + (strength / 8) × 2 × d, every token
+          <br />both texts decoded greedily, so only the push differs
         </div>
       </div>
 

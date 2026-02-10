@@ -1,6 +1,10 @@
 export interface ModelInfo {
   id: string;
   label: string;
+  n_layer: number;
+  n_head: number;
+  steer_layers: number[];
+  steer_default: number;
 }
 
 export interface Token {
@@ -58,6 +62,10 @@ export interface InductionHead {
 }
 
 export interface ModelMetrics {
+  params_m?: number;
+  n_layer?: number;
+  facts_known?: number;
+  facts_total?: number;
   val_loss?: number;
   long_context?: { loss_0_511: number; loss_512_1023: number };
   hellaswag_acc_norm?: number;

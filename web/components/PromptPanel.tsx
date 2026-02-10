@@ -7,13 +7,23 @@ import { ErrorNotice, Skeleton } from "./Feedback";
 import styles from "./PromptPanel.module.css";
 import ui from "./ui.module.css";
 
-export const MAX_NEW_TOKENS = 40;
+export const MAX_NEW_TOKENS = 12;
+
+const EXAMPLES = [
+  "The capital of France is",
+  "The Statue of Liberty is in New",
+  "Romeo and Juliet was written by William",
+  "Monday, Tuesday, Wednesday,",
+  "Once upon a time, a little fox",
+  "The best way to learn a language is",
+];
 export const TEMPERATURE = 0.7;
 
 interface PromptPanelProps {
   prompt: string;
   onPromptChange: (value: string) => void;
   onGenerate: () => void;
+  onPickExample: (prompt: string) => void;
   canGenerate: boolean;
   streaming: boolean;
   tokens: Token[];
@@ -24,8 +34,9 @@ interface PromptPanelProps {
 }
 
 export default function PromptPanel(props: Readonly<PromptPanelProps>) {
-  const { prompt, onPromptChange, onGenerate, canGenerate, streaming, tokens, selected, onSelect, error, inductionMode } =
+  const { prompt, onPromptChange, onGenerate, onPickExample, canGenerate, streaming, tokens, selected, onSelect, error } =
     props;
+  const { inductionMode } = props;
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -61,6 +72,22 @@ export default function PromptPanel(props: Readonly<PromptPanelProps>) {
           </button>
         </div>
       </form>
+
+      <div className={styles.examples} role="group" aria-label="Example prompts">
+        <span className={ui.label}>Try</span>
+        {EXAMPLES.map((example) => (
+          <button
+            key={example}
+            type="button"
+            className={styles.example}
+            disabled={!canGenerate || streaming}
+            aria-pressed={example === prompt}
+            onClick={() => onPickExample(example)}
+          >
+            {example}
+          </button>
+        ))}
+      </div>
 
       <div className={styles.output}>
         <div className={ui.label} id="output-caption">

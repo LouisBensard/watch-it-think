@@ -8,12 +8,12 @@ import { ErrorNotice, Skeleton } from "./Feedback";
 import styles from "./AttentionTab.module.css";
 import ui from "./ui.module.css";
 
-const N = 12;
-const INDEXES = Array.from({ length: N }, (_, i) => i);
 const REPEAT = 40;
 
 interface AttentionTabProps {
   model: string;
+  nLayer: number;
+  nHead: number;
   heads: { data: HeadsResponse | null; error: Error | null; retry: () => void };
   head: string | null;
   onPickHead: (head: string) => void;
@@ -33,7 +33,11 @@ function parseHead(head: string): [number, number] {
 }
 
 export default function AttentionTab(props: Readonly<AttentionTabProps>) {
-  const { model, heads, head, onPickHead, tokenIds, tokenTexts, position, inductionMode } = props;
+  const { model, nLayer, nHead, heads, head, onPickHead, tokenIds, tokenTexts, position, inductionMode } = props;
+  const layerIndexes = Array.from({ length: nLayer }, (_, i) => i);
+  const headIndexes = Array.from({ length: nHead }, (_, i) => i);
+  // Wide models (16+ heads) get smaller cells so the grid still fits beside the pattern.
+  const cell = nHead > 12 ? 20 : 26;
   const [layer, headIndex] = head ? parseHead(head) : [0, 0];
   const ids = tokenIds.slice(0, position + 1);
   const key = head ? `attn|${model}|${layer}.${headIndex}|${position}|${ids.join(",")}` : null;
@@ -48,7 +52,7 @@ export default function AttentionTab(props: Readonly<AttentionTabProps>) {
       <div className={cx(ui.card, styles.left)}>
         <div className={styles.leftHead}>
           <div className={styles.titles}>
-            <h2 className={ui.title}>144 attention heads</h2>
+            <h2 className={ui.title}>{nLayer * nHead} attention heads</h2>
             <p className={ui.label}>Rows are layers, columns are heads. Brighter = stronger induction pattern.</p>
           </div>
           {inductionMode ? (
@@ -72,24 +76,29 @@ export default function AttentionTab(props: Readonly<AttentionTabProps>) {
           <ErrorNotice error={heads.error} onRetry={heads.retry} />
         ) : (
           <div className={styles.gridScroll}>
-            <div className={styles.grid} role="grid" aria-label="Attention heads by layer">
+            <div
+              className={styles.grid}
+              role="grid"
+              aria-label="Attention heads by layer"
+              style={{ ["--cell" as string]: `${cell}px` }}
+            >
               <div className={styles.gridRow} role="row">
                 <div className={styles.corner} />
-                {INDEXES.map((h) => (
+                {headIndexes.map((h) => (
                   <div key={h} className={cx(ui.mono, styles.colLabel)} role="columnheader">
                     {h}
                   </div>
                 ))}
               </div>
-              {INDEXES.map((l) => (
+              {layerIndexes.map((l) => (
                 <div key={l} className={styles.gridRow} role="row">
                   <div className={cx(ui.mono, styles.rowLabel)} role="rowheader">
                     L{l}
                   </div>
-                  {INDEXES.map((h) => {
+                  {headIndexes.map((h) => {
                     const id = `${l}.${h}`;
                     const score = heads.data?.scores[l]?.[h];
-                    if (score === undefined) return <Skeleton key={h} width={26} height={26} />;
+                    if (score === undefined) return <Skeleton key={h} width={cell} height={cell} />;
                     // sqrt keeps weak-but-nonzero heads visible next to strong ones.
                     const alpha = 0.08 + 0.92 * Math.sqrt(Math.min(1, score / maxScore));
                     const isInduction = inductionMode && induction.has(id);

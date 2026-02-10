@@ -69,7 +69,7 @@
 }
 
 .colLabel {
-  width: 26px;
+  width: var(--cell, 26px);
   flex: none;
   text-align: center;
   font-size: 10px;
@@ -84,8 +84,8 @@
 }
 
 .cell {
-  width: 26px;
-  height: 26px;
+  width: var(--cell, 26px);
+  height: var(--cell, 26px);
   flex: none;
   padding: 0;
   border: none;

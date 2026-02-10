@@ -21,7 +21,7 @@ export default function Header({ models, modelId, onPickModel }: Readonly<Header
         </svg>
         <div className={styles.titles}>
           <h1 className={styles.title}>Watch It Think</h1>
-          <p className={styles.subtitle}>Inside a GPT-2 I trained from scratch</p>
+          <p className={styles.subtitle}>What a language model thinks, layer by layer</p>
         </div>
       </div>
       <div className={styles.models} role="group" aria-label="Model">

@@ -59,8 +59,8 @@ function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> 
 
 export const api = {
   models: (signal?: AbortSignal) => request<ModelInfo[]>("/api/models", { signal }),
-  lens: (model: string, tokenIds: number[], position: number, signal?: AbortSignal) =>
-    post<LensResponse>("/api/lens", { model, token_ids: tokenIds, position }, signal),
+  lens: (model: string, tokenIds: number[], position: number, followModel: boolean, signal?: AbortSignal) =>
+    post<LensResponse>("/api/lens", { model, token_ids: tokenIds, position, follow_model: followModel }, signal),
   attention: (model: string, tokenIds: number[], position: number, layer: number, head: number, signal?: AbortSignal) =>
     post<AttentionResponse>("/api/attention", { model, token_ids: tokenIds, position, layer, head }, signal),
   heads: (model: string, signal?: AbortSignal) =>

@@ -17,19 +17,20 @@ interface LayersTabProps {
   position: number;
   /** The next token was sampled: follow the model's own top guess instead of it. */
   followModel: boolean;
+  /** While tokens stream in, send only the needed prefix so each new token doesn't refetch. */
+  streaming: boolean;
   layer: number;
   onLayerChange: (layer: number) => void;
 }
 
 export default function LayersTab(props: Readonly<LayersTabProps>) {
-  const { model, nLayer: N_LAYERS, tokenIds, position, followModel, layer, onLayerChange } = props;
-  // The lens at `position` depends only on the tokens up to the next one (the target),
-  // so later streamed tokens don't trigger a refetch. Without the next token, the API's
-  // target is the last layer's top-1: the model's own answer.
-  const ids = tokenIds.slice(0, followModel ? position + 1 : position + 2);
+  const { model, nLayer: N_LAYERS, tokenIds, position, followModel, streaming, layer, onLayerChange } = props;
+  // Once streaming ends, the whole sequence is sent: the server runs one forward pass for
+  // it and answers every later token click from cache.
+  const ids = streaming ? tokenIds.slice(0, position + 2) : tokenIds;
   const targetIsAnswer = followModel || position + 1 >= tokenIds.length;
-  const key = `lens|${model}|${position}|${ids.join(",")}`;
-  const lens = useApi<LensResponse>(key, (signal) => api.lens(model, ids, position, signal));
+  const key = `lens|${model}|${position}|${followModel}|${ids.join(",")}`;
+  const lens = useApi<LensResponse>(key, (signal) => api.lens(model, ids, position, followModel, signal));
 
   return (
     <section className={styles.layout} aria-label="Logit lens">

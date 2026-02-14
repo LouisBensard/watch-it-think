@@ -34,7 +34,9 @@ class GenerateRequest(ModelRequest):
 
 
 class LensRequest(TokenIdsRequest):
-    pass
+    # Target the model's own top guess instead of the next token in token_ids (used when
+    # that next token was sampled, so a random pick doesn't decide what the chart shows).
+    follow_model: bool = False
 
 
 class AttentionRequest(TokenIdsRequest):

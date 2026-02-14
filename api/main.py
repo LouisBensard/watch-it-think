@@ -48,10 +48,10 @@ from api.schemas import (
     SteerRequest,
     SteerResponse,
 )
-from interp.attention import attention_from
+from interp.attention import attention_from, attention_pattern
 from interp.facts import FactScores, fact_scores
 from interp.induction import InductionScores, induction_scores, repeated_sequence
-from interp.logit_lens import logit_lens
+from interp.logit_lens import logit_lens, residual_stack
 from interp.steering import canonical_concept, generate_text, steer, steering_vector
 from model.registry import DEFAULT_REGISTRY, LoadedModel, read_specs, load_models
 
@@ -61,6 +61,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 RATE_LIMIT_PER_MINUTE = 120
 MAX_BODY_BYTES = 64 * 1024  # every valid request is a few KB at most
 STEER_CACHE_SIZE = 128
+# Forward passes kept per model. For Qwen3-1.7B: ~12 MB for an 80-token sequence, up to ~200 MB
+# (residuals + float32 attention) for the longest allowed one (296 tokens).
+SEQUENCE_CACHE_SIZE = 3
+INDUCTION_UI_SEED = 0
 STEER_NEW_TOKENS = 24  # long enough to read the topic, short enough to stay on it
 T = TypeVar("T")
 
@@ -98,6 +102,24 @@ class ModelEntry:
     facts: FactScores | None = None
     steer_cache: OrderedDict[tuple, tuple[torch.Tensor, float]] = field(default_factory=OrderedDict)
     baseline_cache: OrderedDict[tuple, list[int]] = field(default_factory=OrderedDict)
+    # token ids -> {"resid": residual stack, "attn": attention pattern}; see cached_pass().
+    sequence_cache: OrderedDict[tuple[int, ...], dict[str, torch.Tensor]] = field(default_factory=OrderedDict)
+
+    def cached_pass(self, ids: list[int], kind: str, compute: Callable[[list[int]], torch.Tensor]) -> torch.Tensor:
+        """One forward pass serves every position: attention is causal, so a cached result for
+        any sequence that starts with `ids` is reused. Call with the model lock held."""
+        n = len(ids)
+        for key in reversed(self.sequence_cache):
+            item = self.sequence_cache[key]
+            if kind in item and len(key) >= n and list(key[:n]) == ids:
+                self.sequence_cache.move_to_end(key)
+                return item[kind]
+        value = compute(ids)
+        self.sequence_cache.setdefault(tuple(ids), {})[kind] = value
+        self.sequence_cache.move_to_end(tuple(ids))
+        while len(self.sequence_cache) > SEQUENCE_CACHE_SIZE:
+            self.sequence_cache.popitem(last=False)
+        return value
 
     @property
     def model(self):
@@ -178,6 +200,12 @@ def create_app(
             try:
                 entry.heads = await run_in_threadpool(induction_scores, item.model, model_id, item.tokenizer.bos_id, cache_dir)
                 entry.facts = await run_in_threadpool(fact_scores, item.model, item.tokenizer, model_id, cache_dir)
+                # The UI's "Run induction test" always uses seed 0: precompute that sequence's
+                # attention so the first head shown appears at once.
+                seq = repeated_sequence(INDUCTION_UI_SEED)
+                await run_in_threadpool(
+                    entry.cached_pass, seq, "attn", lambda ids, m=item: attention_pattern(m.model, m.tokenizer, ids)
+                )
             except Exception:  # noqa: BLE001 - serve the model anyway; /api/heads retries lazily
                 logger.exception(f"precomputing scores for {model_id} failed")
             entries[model_id] = entry
@@ -317,16 +345,32 @@ def create_app(
     async def lens(req: LensRequest) -> dict[str, Any]:
         entry = get_entry(req.model)
         check_token_ids(entry, req.token_ids)
-        result = await run_locked(entry, logit_lens, entry.model, entry.tok, req.token_ids, req.position)
+        if req.position >= len(req.token_ids):
+            raise HTTPException(status_code=422, detail=f"position must be 0..{len(req.token_ids) - 1}")
+
+        def run() -> Any:
+            resid = entry.cached_pass(req.token_ids, "resid", lambda ids: residual_stack(entry.model, entry.tok, ids))
+            return logit_lens(
+                entry.model, entry.tok, req.token_ids, req.position, resid=resid, follow_model=req.follow_model
+            )
+
+        result = await run_locked(entry, run)
         return asdict(result)
 
     @app.post("/api/attention", response_model=AttentionResponse)
     async def attention(req: AttentionRequest) -> dict[str, Any]:
         entry = get_entry(req.model)
         check_token_ids(entry, req.token_ids)
-        tokens = await run_locked(
-            entry, attention_from, entry.model, entry.tok, req.token_ids, req.position, req.layer, req.head
-        )
+        if req.position >= len(req.token_ids):
+            raise HTTPException(status_code=422, detail=f"position must be 0..{len(req.token_ids) - 1}")
+
+        def run() -> Any:
+            pattern = entry.cached_pass(req.token_ids, "attn", lambda ids: attention_pattern(entry.model, entry.tok, ids))
+            return attention_from(
+                entry.model, entry.tok, req.token_ids, req.position, req.layer, req.head, pattern=pattern
+            )
+
+        tokens = await run_locked(entry, run)
         return {"tokens": [asdict(t) for t in tokens]}
 
     @app.get("/api/heads", response_model=HeadsResponse)

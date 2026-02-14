@@ -62,3 +62,20 @@ class TestFirstTop1Layer:
         assert first_top1_layer(openai_model, gpt2_tok, ids, answer) == top1.index(answer) + 1
         never = next(t for t in range(50257) if t not in top1)
         assert first_top1_layer(openai_model, gpt2_tok, ids, never) is None
+
+
+class TestResidualReuse:
+    def test_stack_of_longer_sequence_gives_same_lens(self, openai_model, gpt2_tok):
+        """Attention is causal: the lens from a longer sequence's residuals equals the prefix's."""
+        from interp.logit_lens import residual_stack
+
+        ids = gpt2_tok.encode("The capital of France is Paris, a city of light")
+        short = lens_distributions(openai_model, gpt2_tok, ids, 3)
+        reused = lens_distributions(openai_model, gpt2_tok, ids, 3, resid=residual_stack(openai_model, gpt2_tok, ids))
+        torch.testing.assert_close(reused, short, atol=1e-5, rtol=0)
+
+    def test_follow_model_targets_the_top_guess(self, openai_model, gpt2_tok):
+        """With follow_model, the target is the final top-1 even when a next token exists."""
+        ids = gpt2_tok.encode(PROMPT)
+        result = logit_lens(openai_model, gpt2_tok, ids, 1, follow_model=True)
+        assert result.target_id == result.layers[-1].top[0].id

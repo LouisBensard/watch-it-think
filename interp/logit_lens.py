@@ -41,29 +41,54 @@ class LensResult:
 
 
 @torch.no_grad()
-def lens_distributions(model: nn.Module, tok: Tokenizer, token_ids: list[int], position: int) -> torch.Tensor:
+def residual_stack(model: nn.Module, tok: Tokenizer, token_ids: list[int]) -> torch.Tensor:
+    """(n_layer, T+1, d_model): the residual after every block at every position, BOS at 0.
+
+    Attention is causal, so the rows for a prefix of `token_ids` are the rows of that prefix:
+    one stack serves the lens at every position (the API caches it per sequence).
+    """
+    ids = torch.tensor([tok.with_bos(token_ids)], device=next(model.parameters()).device)
+    with trace(model) as t:
+        model(ids)
+    return torch.stack([t.residual(layer)[0] for layer in range(1, model.config.n_layer + 1)])
+
+
+@torch.no_grad()
+def lens_distributions(
+    model: nn.Module,
+    tok: Tokenizer,
+    token_ids: list[int],
+    position: int,
+    resid: torch.Tensor | None = None,
+) -> torch.Tensor:
     """(n_layer, vocab) probabilities at `position` (index into token_ids, which exclude BOS).
 
+    `resid` is a `residual_stack` for token_ids or any longer sequence starting with them.
     The vocabulary is cut to the tokenizer's size: padded embedding rows are never real tokens.
     """
     if not 0 <= position < len(token_ids):
         raise IndexError(f"position must be 0..{len(token_ids) - 1}, got {position}")
-    ids = torch.tensor([tok.with_bos(token_ids)], device=next(model.parameters()).device)
-    with trace(model) as t:
-        model(ids)
-    n_layer = model.config.n_layer
-    rows = torch.stack([t.residual(layer)[0, position + 1] for layer in range(1, n_layer + 1)])
-    logits = model.unembed(rows)[:, : tok.vocab_size]
+    if resid is None:
+        resid = residual_stack(model, tok, token_ids[: position + 1])
+    logits = model.unembed(resid[:, position + 1])[:, : tok.vocab_size]
     return torch.softmax(logits.float(), dim=-1)
 
 
-def logit_lens(model: nn.Module, tok: Tokenizer, token_ids: list[int], position: int, top_k: int = 5) -> LensResult:
+def logit_lens(
+    model: nn.Module,
+    tok: Tokenizer,
+    token_ids: list[int],
+    position: int,
+    top_k: int = 5,
+    resid: torch.Tensor | None = None,
+    follow_model: bool = False,
+) -> LensResult:
     """Top-k tokens per layer, plus the target token's probability at every layer.
 
-    The target is the actual next token if there is one; at the last position it is the
-    final layer's top-1 guess.
+    The target is the actual next token if there is one; at the last position, or with
+    `follow_model` (used when the next token was sampled), it is the final layer's top-1.
     """
-    probs = lens_distributions(model, tok, token_ids, position)
+    probs = lens_distributions(model, tok, token_ids, position, resid)
     top = torch.topk(probs, top_k, dim=-1)
     layers = [
         LensLayer(
@@ -72,7 +97,7 @@ def logit_lens(model: nn.Module, tok: Tokenizer, token_ids: list[int], position:
         )
         for i in range(probs.size(0))
     ]
-    if position + 1 < len(token_ids):
+    if position + 1 < len(token_ids) and not follow_model:
         target_id = int(token_ids[position + 1])
     else:
         target_id = int(top.indices[-1, 0])

@@ -27,19 +27,28 @@ def attention_pattern(model: nn.Module, tok: Tokenizer, token_ids: list[int]) ->
 
 
 def attention_from(
-    model: nn.Module, tok: Tokenizer, token_ids: list[int], position: int, layer: int, head: int
+    model: nn.Module,
+    tok: Tokenizer,
+    token_ids: list[int],
+    position: int,
+    layer: int,
+    head: int,
+    pattern: torch.Tensor | None = None,
 ) -> list[AttendedToken]:
     """Attention from `position` (index into token_ids) to BOS and every token up to it.
 
-    `layer` and `head` are 0-indexed. The first entry is BOS, shown as ⟨bos⟩.
+    `layer` and `head` are 0-indexed. The first entry is BOS, shown as ⟨bos⟩. `pattern` is an
+    `attention_pattern` for token_ids or any longer sequence starting with them (causal, so
+    the rows up to `position` are the same).
     """
     cfg = model.config
     if not 0 <= position < len(token_ids):
         raise IndexError(f"position must be 0..{len(token_ids) - 1}, got {position}")
     if not (0 <= layer < cfg.n_layer and 0 <= head < cfg.n_head):
         raise IndexError(f"layer must be 0..{cfg.n_layer - 1} and head 0..{cfg.n_head - 1}")
-    # Only the prefix up to `position` matters (causal), so run just that.
     prefix = token_ids[: position + 1]
-    row = attention_pattern(model, tok, prefix)[layer, head, position + 1, : position + 2]
+    if pattern is None:
+        pattern = attention_pattern(model, tok, prefix)  # only the prefix matters (causal)
+    row = pattern[layer, head, position + 1, : position + 2].float()
     texts = [BOS_TEXT, *(tok.token_text(t) for t in prefix)]
     return [AttendedToken(text, float(w)) for text, w in zip(texts, row)]

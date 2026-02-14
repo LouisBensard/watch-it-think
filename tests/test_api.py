@@ -336,3 +336,26 @@ class TestQwenModel:
         c, tok = qwen_client
         r = c.post("/api/lens", json={"model": "qwen3-0.6b", "token_ids": [tok.vocab_size], "position": 0})
         assert r.status_code == 422
+
+
+class TestSequenceCache:
+    def test_one_forward_pass_serves_every_position(self, client, monkeypatch):
+        """Lens requests at different positions of the same sequence reuse one residual stack."""
+        import api.main as main
+
+        calls = []
+        real = main.residual_stack
+        monkeypatch.setattr(main, "residual_stack", lambda *a, **k: calls.append(1) or real(*a, **k))
+        ids = encode("The quick brown fox jumps over the lazy dog")
+        for position in (2, 5, 1):
+            r = client.post("/api/lens", json={"model": MODEL, "token_ids": ids, "position": position})
+            assert r.status_code == 200
+        r = client.post("/api/lens", json={"model": MODEL, "token_ids": ids[:4], "position": 3})  # a prefix
+        assert r.status_code == 200
+        assert len(calls) == 1
+
+    def test_follow_model_returns_the_model_answer(self, client):
+        """follow_model makes the target the final layer's top guess, not the next token sent."""
+        ids = encode(PROMPT)
+        data = client.post("/api/lens", json={"model": MODEL, "token_ids": ids, "position": 1, "follow_model": True}).json()
+        assert data["target_id"] == data["layers"][-1]["top"][0]["id"]

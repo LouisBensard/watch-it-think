@@ -228,6 +228,7 @@ export default function App() {
               tokenIds={tokenIds}
               position={stripSelected!}
               followModel={nextIsSampled}
+              streaming={streaming}
               layer={Math.min(layer, model.n_layer)}
               onLayerChange={setLayer}
             />
@@ -246,6 +247,7 @@ export default function App() {
               tokenIds={tokenIds}
               tokenTexts={tokenTexts}
               position={stripSelected!}
+              streaming={streaming && induction === null}
               inductionMode={induction !== null}
               inductionBusy={inductionBusy}
               inductionError={inductionError}

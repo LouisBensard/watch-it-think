@@ -20,6 +20,7 @@ interface AttentionTabProps {
   tokenIds: number[];
   tokenTexts: string[];
   position: number;
+  streaming: boolean;
   inductionMode: boolean;
   inductionBusy: boolean;
   inductionError: Error | null;
@@ -39,7 +40,8 @@ export default function AttentionTab(props: Readonly<AttentionTabProps>) {
   // Wide models (16+ heads) get smaller cells so the grid still fits beside the pattern.
   const cell = nHead > 12 ? 20 : 26;
   const [layer, headIndex] = head ? parseHead(head) : [0, 0];
-  const ids = tokenIds.slice(0, position + 1);
+  // The whole sequence once streaming ends, so one cached pass serves every head and token.
+  const ids = props.streaming ? tokenIds.slice(0, position + 1) : tokenIds;
   const key = head ? `attn|${model}|${layer}.${headIndex}|${position}|${ids.join(",")}` : null;
   const attn = useApi<AttentionResponse>(key, (signal) =>
     api.attention(model, ids, position, layer, headIndex, signal),

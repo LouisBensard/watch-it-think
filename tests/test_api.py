@@ -304,6 +304,16 @@ class TestLimits:
         assert _client_ip(Request(scope), trust_proxy=True) == "203.0.113.9"
         assert _client_ip(Request(scope), trust_proxy=False) == "10.0.0.1"
 
+    def test_forwarded_for_split_over_header_lines(self):
+        """Several X-Forwarded-For lines are one list; the proxy's (last) entry still wins."""
+        from starlette.requests import Request
+
+        from api.main import _client_ip
+
+        headers = [(b"x-forwarded-for", b"6.6.6.6"), (b"x-forwarded-for", b"203.0.113.9")]
+        scope = {"type": "http", "headers": headers, "client": ("10.0.0.1", 1)}
+        assert _client_ip(Request(scope), trust_proxy=True) == "203.0.113.9"
+
 
 @pytest.fixture(scope="module")
 def qwen_client(qwen_small, tmp_path_factory):

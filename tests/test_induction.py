@@ -52,7 +52,7 @@ class TestInductionCache:
         first = induction_scores(model, "tiny", 50256, cache_dir=tmp_path)
         monkeypatch.setattr(induction, "compute_scores", lambda _m, _b: pytest.fail("recomputed"))
         assert induction_scores(model, "tiny", 50256, cache_dir=tmp_path) == first
-        assert json.loads((tmp_path / "tiny.json").read_text())["scores"] == first.scores
+        assert json.loads((tmp_path / "induction" / "tiny.json").read_text())["scores"] == first.scores
 
     def test_cache_ignored_for_different_weights(self, tiny_model, tmp_path):
         """A cache written for other weights under the same id is recomputed."""
@@ -63,6 +63,13 @@ class TestInductionCache:
     def test_corrupt_cache_is_recomputed(self, tiny_model, tmp_path):
         """An unreadable cache file is ignored and replaced."""
         model = tiny_model(padded=False, block_size=128).eval()
-        (tmp_path / "tiny.json").write_text("{not json")
+        (tmp_path / "induction").mkdir()
+        (tmp_path / "induction" / "tiny.json").write_text("{not json")
         assert induction_scores(model, "tiny", 50256, cache_dir=tmp_path) == compute_scores(model, 50256)
-        assert json.loads((tmp_path / "tiny.json").read_text())["scores"]
+        assert json.loads((tmp_path / "induction" / "tiny.json").read_text())["scores"]
+
+    def test_unwritable_cache_still_returns_scores(self, tiny_model, tmp_path):
+        """If the cache can't be written, the scores are still returned (and a warning logged)."""
+        model = tiny_model(padded=False, block_size=128).eval()
+        (tmp_path / "induction").write_text("a file where the cache folder should be")
+        assert induction_scores(model, "tiny", 50256, cache_dir=tmp_path) == compute_scores(model, 50256)

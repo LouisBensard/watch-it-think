@@ -132,7 +132,7 @@ class ModelEntry:
 
 def _client_ip(request: Request, trust_proxy: bool) -> str:
     if trust_proxy:
-        forwarded = request.headers.get("x-forwarded-for")
+        forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
         if forwarded:
             # The trusted proxy appends the address it saw; anything before it came from the client.
             return forwarded.split(",")[-1].strip()

@@ -57,7 +57,7 @@ def compute_fact_scores(model: nn.Module, tok: Tokenizer) -> FactScores:
 
 def fact_scores(model: nn.Module, tok: Tokenizer, model_id: str, cache_dir: str | os.PathLike | None = None) -> FactScores:
     """Scores for `model_id`, computed once and cached as JSON (keyed by a weights fingerprint)."""
-    base = Path(cache_dir) if cache_dir is not None else cache_root() / "facts"
+    base = (Path(cache_dir) if cache_dir is not None else cache_root()) / "facts"
     path = base / f"{model_id}.json"
     fp = fingerprint(model)
     if path.exists():
@@ -68,9 +68,12 @@ def fact_scores(model: nn.Module, tok: Tokenizer, model_id: str, cache_dir: str 
         except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
             logger.warning(f"ignoring unreadable facts cache {path}: {exc}")
     result = compute_fact_scores(model, tok)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps({"version": CACHE_VERSION, "fingerprint": fp, "scores": asdict(result)}))
-    os.replace(tmp, path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({"version": CACHE_VERSION, "fingerprint": fp, "scores": asdict(result)}))
+        os.replace(tmp, path)
+    except OSError as exc:
+        logger.warning(f"could not write facts cache {path}: {exc}")
     logger.info(f"facts for {model_id}: {result.known}/{result.total} known, first layer ~{result.mean_first_layer}")
     return result

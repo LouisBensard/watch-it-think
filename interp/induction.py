@@ -71,7 +71,7 @@ def compute_scores(model: nn.Module, bos_id: int) -> InductionScores:
 
 
 def cache_path(model_id: str, cache_dir: str | os.PathLike | None = None) -> Path:
-    base = Path(cache_dir) if cache_dir is not None else cache_root() / "induction"
+    base = (Path(cache_dir) if cache_dir is not None else cache_root()) / "induction"
     return base / f"{model_id}.json"
 
 
@@ -89,9 +89,12 @@ def induction_scores(
         except (OSError, json.JSONDecodeError, KeyError) as exc:
             logger.warning(f"ignoring unreadable induction cache {path}: {exc}")
     result = compute_scores(model, bos_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps({"version": CACHE_VERSION, "fingerprint": fingerprint(model), **asdict(result)}))
-    os.replace(tmp, path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({"version": CACHE_VERSION, "fingerprint": fingerprint(model), **asdict(result)}))
+        os.replace(tmp, path)
+    except OSError as exc:
+        logger.warning(f"could not write induction cache {path}: {exc}")
     logger.info(f"induction scores for {model_id}: {len(result.induction)} heads >= {THRESHOLD}: {result.induction}")
     return result

@@ -2,7 +2,7 @@ PY := .venv/bin/python
 API_PORT ?= 8000
 WEB_PORT ?= 3000
 
-.PHONY: help setup dev test web-build serve fetch-weights
+.PHONY: help setup dev test web-build serve fetch-weights deploy deploy-url
 
 help:  ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-16s %s\n", $$1, $$2}'
@@ -32,3 +32,11 @@ serve: web-build  ## Production-like local run: API and built frontend on one po
 
 fetch-weights:  ## Download and convert OpenAI's GPT-2 into .cache/models/openai-gpt2
 	$(PY) -m model.convert_openai
+
+deploy: web-build  ## Fill the Modal weights volume, deploy the app (CPU), print its URL
+	$(PY) -m modal run api/modal_app.py::fill_cache
+	$(PY) -m modal deploy api/modal_app.py
+	@$(MAKE) --no-print-directory deploy-url
+
+deploy-url:  ## Print the deployed app's public URL
+	@$(PY) -c "import modal; print('Live at', modal.Function.from_name('watch-it-think', 'web').get_web_url())"

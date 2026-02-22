@@ -22,7 +22,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest", "httpx", "transformers"]
-demo = ["playwright"]
+demo = ["playwright", "pillow"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

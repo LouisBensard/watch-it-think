@@ -26,3 +26,7 @@ web/next-env.d.ts
 
 # TypeScript build cache
 *.tsbuildinfo
+
+# Private build spec and design files (kept locally, not published)
+docs/
+design/

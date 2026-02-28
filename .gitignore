@@ -30,3 +30,6 @@ web/next-env.d.ts
 # Private build spec and design files (kept locally, not published)
 docs/
 design/
+
+# Working notes (kept locally, not published)
+PROGRESS.md

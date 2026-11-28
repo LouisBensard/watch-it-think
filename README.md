@@ -87,14 +87,6 @@ one, but we haven't confirmed it.
 - [models.yaml](models.yaml) lists what the app loads; any model whose weights don't resolve
   is skipped.
 
-## Training our own GPT-2 (pending)
-
-The plan is two GPT-2 124M models trained from scratch on the same data with the same
-hyperparameters, one with learned position embeddings and one with RoPE, plus a 3-seed
-ablation at a smaller scale. The models are already in [models.yaml](models.yaml) and the
-Compare tab, shown as "not trained yet". Training data, setup, cost, plots and the
-"RoPE vs learned positions" results will be added here once the runs are done.
-
 ## Run it yourself
 
 Needs Python 3.11, Node 20 and about 8 GB of free memory for the three models.

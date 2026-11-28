@@ -8,7 +8,7 @@ import { useApi } from "@/lib/useApi";
 import AttentionTab from "./AttentionTab";
 import CompareTab from "./CompareTab";
 import { ErrorNotice, WakeNotice } from "./Feedback";
-import Header, { REPO_URL } from "./Header";
+import Header from "./Header";
 import LayersTab from "./LayersTab";
 import PromptPanel, { MAX_NEW_TOKENS, TEMPERATURE } from "./PromptPanel";
 import SteeringTab, { type SteerSettings } from "./SteeringTab";
@@ -268,9 +268,7 @@ export default function App() {
 
       <footer className={styles.footer}>
         <span>Every number on this page is read live from the model with forward hooks.</span>
-        <span>
-          Model code, hooks and UI built from scratch · <a href={REPO_URL}>Code</a>
-        </span>
+        <span>Model code, hooks and UI built from scratch</span>
       </footer>
     </div>
   );

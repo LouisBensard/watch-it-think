@@ -2,8 +2,6 @@ import type { ModelInfo } from "@/lib/types";
 import { Skeleton } from "./Feedback";
 import styles from "./Header.module.css";
 
-export const REPO_URL = "https://github.com/LouisBensard/watch-it-think";
-
 interface HeaderProps {
   models: ModelInfo[] | null;
   modelId: string | null;
@@ -39,9 +37,6 @@ export default function Header({ models, modelId, onPickModel }: Readonly<Header
                 {m.label}
               </button>
             ))}
-        <a className={styles.github} href={REPO_URL}>
-          GitHub
-        </a>
       </div>
     </header>
   );

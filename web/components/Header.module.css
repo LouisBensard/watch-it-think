@@ -60,9 +60,3 @@
   border-color: var(--accent);
   color: var(--accent-ink);
 }
-
-.github {
-  margin-left: 8px;
-  font-size: 13px;
-  padding: 8px 4px;
-}

@@ -9,7 +9,8 @@ what it writes. The main model is Qwen3-1.7B-Base, with Qwen3-0.6B and OpenAI's 
 next to it for comparison. The models, hooks and methods are all written from scratch in
 PyTorch: no TransformerLens, nnsight or `transformers` at runtime.
 
-**Live app:** _link coming with the first deploy_
+**Live app:** [louisbensard--watch-it-think-web.us-east.modal.run](https://louisbensard--watch-it-think-web.us-east.modal.run)
+(the first visit after an idle spell takes about 35 s while the models load)
 
 ## What you can see
 
